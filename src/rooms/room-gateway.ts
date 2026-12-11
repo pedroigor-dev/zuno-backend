@@ -103,7 +103,10 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     return this.voiceAction(socket, async (userId) => {
       await this.accounts.limit("voice-joins:" + userId, 20, 60000);
       if (socket.data.voiceAttempt !== attempt) throw new Error("Entrada na voz cancelada.");
-      return this.voice.join(this.server, socket, channel, userId);
+      const config = await this.voice.prepareConfig(userId);
+      if (!socket.connected || socket.data.voiceAttempt !== attempt)
+        throw new Error("Entrada na voz cancelada.");
+      return this.voice.join(this.server, socket, channel, userId, config);
     });
   }
   @SubscribeMessage("voice.leave")

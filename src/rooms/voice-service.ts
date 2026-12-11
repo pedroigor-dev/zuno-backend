@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { createHmac, randomUUID } from "node:crypto";
 import type { Server, Socket } from "socket.io";
+import { MeteredTurn } from "./metered-turn";
 import { publicMode } from "../security/auth-service";
 import {
   voiceChannelSchema,
@@ -16,16 +17,26 @@ type Entry = VoiceMember & { roomId: string; channel: VoiceChannel; expiresAt: n
 export class VoiceService {
   private members = new Map<string, Entry>();
   private revision = 0;
+  private metered = new MeteredTurn();
+
+  async prepareConfig(userId: string): Promise<VoiceConfig> {
+    if (process.env.VOICE_ENABLED === "false")
+      throw new Error("As salas de voz estão desativadas.");
+    return process.env.TURN_PROVIDER === "metered" ? this.metered.config() : this.config(userId);
+  }
 
   config(userId: string): VoiceConfig {
     if (process.env.VOICE_ENABLED === "false")
       throw new Error("As salas de voz estão desativadas.");
+    if ((process.env.TURN_PROVIDER || "coturn") !== "coturn")
+      throw new Error("Provedor TURN requer preparação assíncrona.");
     const urls = (process.env.TURN_URLS || "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     const secret = process.env.TURN_SECRET || "";
-    if (publicMode() && (!urls.length || secret.length < 32))
+    const hasCredential = secret.length >= 32;
+    if (publicMode() && (!urls.length || !hasCredential))
       throw new Error("O servidor de voz ainda precisa ser configurado para acesso público.");
     if (
       urls.some((url) => !/^turns?:[a-zA-Z0-9.\-]+(?::\d+)?(?:\?transport=(?:udp|tcp))?$/.test(url))
@@ -33,7 +44,7 @@ export class VoiceService {
       throw new Error("Configuração TURN inválida.");
     const expiresAt = Date.now() + 3600000;
     const iceServers: VoiceConfig["iceServers"] = [];
-    if (urls.length && secret.length >= 32) {
+    if (urls.length && hasCredential) {
       const username = `${Math.floor(expiresAt / 1000)}:${createHmac("sha256", secret).update(userId).digest("hex").slice(0, 16)}`;
       iceServers.push({
         urls,
@@ -47,7 +58,11 @@ export class VoiceService {
     if (stun.some((url) => !/^stuns?:[a-zA-Z0-9.\-]+(?::\d+)?$/.test(url)))
       throw new Error("Configuração STUN inválida.");
     if (stun.length) iceServers.push({ urls: stun });
-    return { iceServers, iceTransportPolicy: publicMode() ? "relay" : "all", expiresAt };
+    return {
+      iceServers,
+      iceTransportPolicy: publicMode() || process.env.VOICE_RELAY_ONLY === "true" ? "relay" : "all",
+      expiresAt,
+    };
   }
 
   private roster(roomId: string, channel: VoiceChannel) {
@@ -62,9 +77,9 @@ export class VoiceService {
     const roster = this.roster(roomId, channel);
     for (const member of roster.members) server.to(member.id).emit("voice.members", roster);
   }
-  join(server: Server, socket: Socket, channel: unknown, userId: string) {
+  join(server: Server, socket: Socket, channel: unknown, userId: string, prepared?: VoiceConfig) {
     const parsed = voiceChannelSchema.parse(channel);
-    const config = this.config(userId);
+    const config = prepared ?? this.config(userId);
     const existing = this.members.get(socket.id);
     if (existing) throw new Error("Saia do canal atual antes de entrar em outro.");
     const roster = this.roster(socket.data.roomId, parsed);

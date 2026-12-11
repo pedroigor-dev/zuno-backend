@@ -1,0 +1,19 @@
+{
+  auto_https off
+  admin off
+}
+:8080 {
+  header {
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+    Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+    X-Frame-Options DENY
+  }
+  @api path /auth/* /rooms /rooms/* /socket.io/* /health
+  handle @api {
+    reverse_proxy api:3002
+  }
+  handle {
+    reverse_proxy web:3001
+  }
+}

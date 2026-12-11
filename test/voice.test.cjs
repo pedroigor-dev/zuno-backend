@@ -188,3 +188,37 @@ test("leaving while authentication is pending cancels the join instead of creati
   assert.equal((await pending).ok, false);
   assert.equal(joined, false);
 });
+
+test("leaving during TURN credential fetch prevents ghost presence", async () => {
+  let release;
+  const config = new Promise((resolve) => {
+    release = resolve;
+  });
+  let joined = false,
+    preparing;
+  const started = new Promise((resolve) => {
+    preparing = resolve;
+  });
+  const gateway = new RoomGateway(
+    {},
+    { identity: async () => ({ id: "test" }), limit: async () => {} },
+    {
+      prepareConfig: () => {
+        preparing();
+        return config;
+      },
+      join: () => {
+        joined = true;
+        return { ok: true };
+      },
+      leave: () => ({ ok: true }),
+    },
+  );
+  const socket = { data: {}, connected: true, request: {} };
+  const pending = gateway.voiceJoin(socket, "lounge");
+  await started;
+  gateway.voiceLeave(socket);
+  release({});
+  assert.equal((await pending).ok, false);
+  assert.equal(joined, false);
+});

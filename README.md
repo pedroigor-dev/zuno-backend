@@ -145,3 +145,5 @@ Contas têm 10 execuções/minuto, 50/dia UTC e 10 criações de sala/dia. Reser
 `task.put` / `task.delete` usam versão por cartão e migram o checklist existente. São até 80 cartões, com título, descrição e status; tarefas do desafio não podem ser excluídas.
 
 Os [templates e o roteiro de publicação](deploy/README.md) separam API e executor. O modo público exige HTTPS, PostgreSQL, GitHub OAuth e, para executar código, worker dedicado com gVisor e imagens por digest. Nenhum servidor externo foi provisionado por esses arquivos.
+
+Para testes temporários com amigos em outras redes, veja o [guia de HTTPS + TURN gratuito](deploy/PREVIEW.md).

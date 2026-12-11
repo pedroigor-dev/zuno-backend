@@ -1,0 +1,82 @@
+# Isolated, temporary HTTPS preview. No runner, Docker socket, or existing local database.
+name: zuno-preview
+services:
+  web:
+    build:
+      context: ../../zuno
+      args:
+        NEXT_PUBLIC_STUDIO_API_URL: same-origin
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=32m,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    pids_limit: 128
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    volumes:
+      - ./preview.Caddyfile:/etc/caddy/Caddyfile:ro
+    ports: ["127.0.0.1:3080:8080"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 64
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://proxy:8080
+    depends_on: [proxy]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 64
+  api:
+    build: ..
+    profiles: [authenticated]
+    restart: unless-stopped
+    environment:
+      ZUNO_DEPLOYMENT: public
+      ENABLE_DEV_AUTH: "false"
+      EXECUTION_ENABLED: "false"
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
+      WEB_ORIGINS: ${PUBLIC_WEB_URL:-}
+      GITHUB_CALLBACK_URL: ${PUBLIC_WEB_URL:-}/auth/github/callback
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      DATABASE_URL: postgresql://preview:${PREVIEW_DB_PASSWORD:-}@postgres:5432/preview
+      VOICE_ENABLED: "true"
+      TURN_PROVIDER: ${TURN_PROVIDER:-metered}
+      METERED_DOMAIN: ${METERED_DOMAIN:-}
+      METERED_CREDENTIAL_API_KEY: ${METERED_CREDENTIAL_API_KEY:-}
+      METERED_CREDENTIAL_EXPIRES_AT: ${METERED_CREDENTIAL_EXPIRES_AT:-}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_SECRET: ${TURN_SECRET:-}
+      STUN_URLS: ""
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 128
+  postgres:
+    image: postgres:17-alpine
+    profiles: [authenticated]
+    environment:
+      POSTGRES_DB: preview
+      POSTGRES_USER: preview
+      POSTGRES_PASSWORD: ${PREVIEW_DB_PASSWORD:-}
+    volumes: [preview-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U preview -d preview"]
+      interval: 5s
+      retries: 10
+    mem_limit: 256m
+    pids_limit: 128
+volumes:
+  preview-data:
