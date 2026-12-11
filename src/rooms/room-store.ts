@@ -14,9 +14,22 @@ export class RoomStore implements OnModuleDestroy, OnModuleInit {
   constructor() {
     if (process.env.DATABASE_URL) {
       this.pg = new Pool({ connectionString: process.env.DATABASE_URL });
-      this.initialized = this.pg.query(
-        "CREATE TABLE IF NOT EXISTS studio_rooms (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, document JSONB NOT NULL, revision INTEGER NOT NULL)",
-      );
+      this.initialized = (async () => {
+        const client = await this.pg!.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SELECT pg_advisory_xact_lock(93841571)");
+          await client.query(
+            "CREATE TABLE IF NOT EXISTS studio_rooms (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, document JSONB NOT NULL, revision INTEGER NOT NULL)",
+          );
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      })();
     } else {
       const path = process.env.SQLITE_PATH || resolve(process.cwd(), "data", "studio.sqlite");
       if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });

@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy } from "@nestjs/common";
+import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { DatabaseSync } from "node:sqlite";
 import { Pool } from "pg";
 import { mkdirSync } from "node:fs";
@@ -12,7 +12,7 @@ type Tx = {
 // A shared DB transaction serializes quota/session updates across API replicas.
 // SQLite is deliberately limited to a single process for local development.
 @Injectable()
-export class SecurityStore implements OnModuleDestroy {
+export class SecurityStore implements OnModuleDestroy, OnModuleInit {
   private pg?: Pool;
   private sqlite?: DatabaseSync;
   private ready: Promise<unknown>;
@@ -92,6 +92,9 @@ export class SecurityStore implements OnModuleDestroy {
     });
     this.queue = run.catch(() => {});
     return run;
+  }
+  async onModuleInit() {
+    await this.ready;
   }
   async onModuleDestroy() {
     await this.queue;
