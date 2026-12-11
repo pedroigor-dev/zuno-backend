@@ -152,9 +152,35 @@ const server = http.createServer(async (req, res) => {
 });
 server.requestTimeout = 10000;
 server.headersTimeout = 5000;
+// Reap expired jobs after a worker restart as well as normal request cleanup.
+async function reapExpired() {
+  try {
+    const { stdout } = await exec("docker", ["ps", "-aq", "--filter", "label=zuno.sandbox=true"], {
+      timeout: 5000,
+    });
+    for (const id of stdout
+      .trim()
+      .split(/\s+/)
+      .filter((id) => /^[a-f0-9]{12,64}$/.test(id))) {
+      const { stdout: created } = await exec(
+        "docker",
+        ["inspect", "--format", "{{.Created}}", id],
+        { timeout: 5000 },
+      );
+      if (Date.now() - Date.parse(created.trim()) > 20000)
+        await exec("docker", ["rm", "-f", id], { timeout: 5000 });
+    }
+  } catch {
+    console.warn("Sandbox cleanup unavailable; check Docker daemon.");
+  }
+}
+await reapExpired();
+const reaper = setInterval(() => void reapExpired(), 15000);
+reaper.unref();
 server.listen(3010, "0.0.0.0");
 async function shutdown() {
   server.close();
+  clearInterval(reaper);
   await Promise.all(
     [...active].map((name) =>
       exec("docker", ["rm", "-f", name], { timeout: 5000 }).catch(() => {}),

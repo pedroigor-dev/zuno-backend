@@ -93,7 +93,61 @@ export const boardElementSchema = z.object({
   version: z.number().int().min(0),
 });
 export type BoardElement = z.infer<typeof boardElementSchema>;
+export const drawingElementSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    type: z.enum([
+      "rectangle",
+      "diamond",
+      "ellipse",
+      "arrow",
+      "line",
+      "freedraw",
+      "text",
+      "image",
+      "frame",
+    ]),
+    x: z.number().min(-1000000).max(1000000),
+    y: z.number().min(-1000000).max(1000000),
+    width: z.number().min(0).max(1000000),
+    height: z.number().min(0).max(1000000),
+    version: z.number().int().min(1).max(2147483647),
+    versionNonce: z.number().int().min(0).max(2147483647),
+    isDeleted: z.boolean(),
+    text: z.string().max(10000).optional(),
+    points: z
+      .array(z.tuple([z.number(), z.number()]))
+      .max(3000)
+      .optional(),
+    link: z
+      .string()
+      .max(2000)
+      .refine((v) => /^https?:\/\//i.test(v))
+      .nullable()
+      .optional(),
+  })
+  .catchall(z.json());
+export const drawingSchema = z
+  .object({
+    elements: z.array(drawingElementSchema).max(500),
+    files: z.record(
+      z.string().max(100),
+      z.object({
+        id: z.string().max(100),
+        mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+        dataURL: z
+          .string()
+          .max(1000000)
+          .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/),
+        created: z.number(),
+        lastRetrieved: z.number().optional(),
+      }),
+    ),
+  })
+  .refine((v) => JSON.stringify(v).length <= 2000000, "Quadro acima de 2 MB.");
+export type Drawing = z.infer<typeof drawingSchema>;
 export const operationSchema = z.discriminatedUnion("type", [
+  z.object({ id: z.string().uuid(), type: z.literal("drawing.merge"), drawing: drawingSchema }),
   z.object({
     id: z.string().uuid(),
     type: z.literal("board.put"),
@@ -133,6 +187,7 @@ export const operationSchema = z.discriminatedUnion("type", [
 ]);
 export type Operation = z.infer<typeof operationSchema>;
 export type RoomState = {
+  drawing?: Drawing;
   board: BoardElement[];
   code: string;
   language: "typescript" | "javascript" | "python";

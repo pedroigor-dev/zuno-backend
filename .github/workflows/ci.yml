@@ -31,3 +31,16 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://zuno:test_only@localhost:5432/zuno_test
       - run: docker build -t zuno-api:ci .
+      - name: Prepare disposable execution environment
+        run: |
+          echo "RUNNER_SECRET=$(openssl rand -hex 32)" > .env
+          docker pull node:24-alpine
+          docker pull python:3.13-alpine
+          docker compose up --build --wait -d
+      - name: Sandbox integration
+        run: node --test test/sandbox.integration.cjs
+        env:
+          TEST_SANDBOX: "1"
+      - name: Cleanup sandbox environment
+        if: always()
+        run: docker compose down -v

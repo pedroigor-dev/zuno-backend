@@ -58,6 +58,57 @@ async function send(socket, operation) {
       .emit("room.operation", operation, (e, result) => (e ? reject(e) : resolve(result))),
   );
 }
+test("drawing merges independent edits, preserves deletions and rejects unsafe payloads", async () => {
+  const { room, token } = await create();
+  const a = await connect(room.id, token, "Ana"),
+    b = await connect(room.id, token, "Beto");
+  const element = (id) => ({
+    id,
+    type: "rectangle",
+    x: 10,
+    y: 10,
+    width: 100,
+    height: 80,
+    version: 1,
+    versionNonce: 100,
+    isDeleted: false,
+  });
+  const merge = (socket, e, files = {}) =>
+    send(socket, { id: randomUUID(), type: "drawing.merge", drawing: { elements: e, files } });
+  const [one, two] = await Promise.all([
+    merge(a.socket, [element("one")]),
+    merge(b.socket, [element("two")]),
+  ]);
+  assert.equal(one.ok, true);
+  assert.equal(two.ok, true);
+  let latest = await merge(a.socket, [{ ...element("one"), version: 2, isDeleted: true }]);
+  assert.equal(latest.room.state.drawing.elements.length, 2);
+  latest = await merge(b.socket, [element("one")]);
+  assert.equal(latest.room.state.drawing.elements.find((e) => e.id === "one").isDeleted, true);
+  latest = await merge(a.socket, [{ ...element("two"), version: 3, versionNonce: 20, x: 90 }]);
+  latest = await merge(b.socket, [{ ...element("two"), version: 3, versionNonce: 30, x: 60 }]);
+  assert.equal(latest.room.state.drawing.elements.find((e) => e.id === "two").x, 90);
+  assert.equal(
+    (await merge(a.socket, [{ ...element("unsafe"), link: "javascript:alert(1)" }])).ok,
+    false,
+  );
+  assert.equal((await merge(a.socket, [{ ...element("frame"), type: "iframe" }])).ok, false);
+  assert.equal(
+    (
+      await merge(a.socket, [element("image")], {
+        bad: {
+          id: "bad",
+          mimeType: "image/svg+xml",
+          created: 1,
+          dataURL: "data:image/svg+xml;base64,PHN2Zz4=",
+        },
+      })
+    ).ok,
+    false,
+  );
+  const reconnected = await connect(room.id, token, "Cris");
+  assert.equal(reconnected.snapshot.state.drawing.elements.length, 2);
+});
 test("HTTP creation validates input and protects rooms with their invite token", async () => {
   const invalid = await fetch(base + "/rooms", {
     method: "POST",

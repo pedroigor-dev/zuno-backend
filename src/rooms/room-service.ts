@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, UnauthorizedException } from "
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   initialRoomState,
+  drawingSchema,
   operationSchema,
   roomCreateSchema,
   type Operation,
@@ -61,7 +62,28 @@ export class RoomService {
   }
   private mutate(room: Room, op: Operation, author: string): string | null {
     const state = room.state;
-    if (op.type === "code.save") {
+    if (op.type === "drawing.merge") {
+      const current = state.drawing || { elements: [], files: {} };
+      const elements = new Map(current.elements.map((e) => [e.id, e]));
+      for (const incoming of op.drawing.elements) {
+        const old = elements.get(incoming.id);
+        // Per-element deterministic conflict resolution; tombstones prevent resurrection.
+        if (
+          !old ||
+          incoming.version > old.version ||
+          (incoming.version === old.version && incoming.versionNonce < old.versionNonce)
+        )
+          elements.set(incoming.id, incoming);
+      }
+      const merged = {
+        elements: [...elements.values()],
+        files: { ...current.files, ...op.drawing.files },
+      };
+      const parsed = drawingSchema.safeParse(merged);
+      if (!parsed.success)
+        return "O quadro atingiu o limite de 500 elementos ou 2 MB. Exporte uma cópia e crie outra sala.";
+      state.drawing = parsed.data;
+    } else if (op.type === "code.save") {
       if (state.codeVersion !== op.baseVersion)
         return "Outra pessoa atualizou o código. Seu rascunho foi mantido; compare com a versão compartilhada.";
       state.code = op.code;

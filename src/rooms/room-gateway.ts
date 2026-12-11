@@ -15,7 +15,7 @@ import { RoomService } from "./room-service";
 const origins = () =>
   (process.env.WEB_ORIGINS || "http://localhost:3001,http://127.0.0.1:3001").split(",");
 @WebSocketGateway({
-  maxHttpBufferSize: 120000,
+  maxHttpBufferSize: 2500000,
   cors: {
     origin: (origin: string | undefined, cb: (error: Error | null, allow?: boolean) => void) =>
       cb(null, !origin || origins().includes(origin)),
