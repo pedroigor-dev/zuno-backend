@@ -4,7 +4,11 @@ Backend do [Zuno](https://github.com/pedroigor-dev/zuno): salas colaborativas co
 
 ## Começar com Docker
 
+Copie `.env.example` para `.env` e adicione `RUNNER_SECRET` com pelo menos 32 caracteres aleatórios. Não versione esse segredo. Veja os limites e a preparação do [executor](runner/README.md).
+
 ```sh
+docker pull node:24-alpine
+docker pull python:3.13-alpine
 docker compose up -d --build
 docker compose ps
 ```
@@ -70,13 +74,14 @@ sequenceDiagram
 
 O handshake Socket.IO recebe `{ roomId, token, name }` em `auth`. Eventos do servidor: `room.snapshot`, `room.presence`. Alterações usam `room.operation` com confirmação `{ ok, room?, error?, conflict? }`.
 
-| Operação                     | Controle                                                    |
-| ---------------------------- | ----------------------------------------------------------- |
-| `board.put` / `board.delete` | Versão por elemento; novos elementos usam `baseVersion: -1` |
-| `code.save`                  | Versão do código compartilhado                              |
-| `notes.save`                 | Versão das decisões                                         |
-| `chat.send`                  | ID da operação evita repetição dentro da janela recente     |
-| `goal.set`                   | Último valor confirmado para aquele item                    |
+| Operação                     | Controle                                                          |
+| ---------------------------- | ----------------------------------------------------------------- |
+| `board.put` / `board.delete` | Versão por elemento; novos elementos usam `baseVersion: -1`       |
+| `drawing.merge`              | Cena Excalidraw; versão/nonce por elemento, exclusões preservadas |
+| `code.save`                  | Versão do código compartilhado                                    |
+| `notes.save`                 | Versão das decisões                                               |
+| `chat.send`                  | ID da operação evita repetição dentro da janela recente           |
+| `goal.set`                   | Último valor confirmado para aquele item                          |
 
 O esquema Zod completo está em `src/contracts/studio.ts`. O frontend mantém uma cópia versionada e inclui scripts de sincronização entre os dois checkouts.
 
@@ -123,9 +128,9 @@ Os testes ignoram a `DATABASE_URL` da aplicação e só usam PostgreSQL com `TES
 
 - O convite dá acesso de leitura e escrita. Não há contas, identidade verificada, papéis, expiração ou revogação nesta versão.
 - WebSocket é restrito às origens configuradas, com validação de mensagens e limite de 40 operações por segundo por conexão. Criação de salas tem limite por IP, em memória.
-- 200 elementos, 500 pontos por traço, 200 mensagens recentes, código de 40 mil caracteres e decisões de 6 mil caracteres por sala.
+- Quadro Excalidraw: 500 elementos incluindo exclusões, 3.000 pontos por traço e 2 MB por cena. Imagens locais PNG/JPEG/WebP; SVG e conteúdo web incorporado não são aceitos. Há 200 mensagens recentes, código de 40 mil caracteres e decisões de 6 mil caracteres por sala.
 - O backend foi projetado para **uma instância**. O broadcast e a presença não são distribuídos; escalabilidade horizontal requer adaptador, limites compartilhados e testes próprios.
-- O código dos participantes é armazenado como texto. Não há `eval`, compilação, container por usuário ou execução remota nesta API.
+- `POST /rooms/:id/executions` executa o rascunho em um container descartável pelo serviço privado `runner`. Exige o mesmo token da sala. A API nunca executa código no próprio processo. Leia o [modelo de isolamento e seus limites](runner/README.md) antes de qualquer exposição pública.
 - O documento inteiro é transmitido a cada alteração. Antes de salas grandes, medir tráfego e introduzir deltas, compactação e testes de carga.
 - O health check confirma o processo após inicialização; não substitui monitoramento contínuo de saúde do banco.
 
