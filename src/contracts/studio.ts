@@ -1,0 +1,169 @@
+import { z } from "zod";
+
+export const challenges = [
+  {
+    id: "url-shortener",
+    title: "Um link, muitas possibilidades",
+    category: "Arquitetura",
+    difficulty: "Intermediário",
+    duration: "45–60 min",
+    description:
+      "Desenhem e implementem o núcleo de um encurtador de URLs. Como gerar um identificador único e resolver o endereço original?",
+    goals: [
+      "Desenhar criação e redirecionamento de links",
+      "Definir estratégia para colisões e URLs inválidas",
+      "Escrever a função de criação e resolução",
+      "Registrar limites e próximos passos",
+    ],
+    starter:
+      "// Desenhe o fluxo no quadro antes de implementar.\n// O editor não executa código nesta versão.\n\ntype ShortLink = { code: string; originalUrl: string };\n\nexport function shorten(url: string): ShortLink {\n  // Valide a URL e defina a estratégia de identificadores.\n  throw new Error('Implemente com seu grupo');\n}\n\nexport function resolve(code: string): string | undefined {\n  // Como encontrar o endereço original?\n  return undefined;\n}\n",
+  },
+  {
+    id: "two-sum",
+    title: "Dois números, uma solução",
+    category: "Algoritmos",
+    difficulty: "Iniciante",
+    duration: "20–30 min",
+    description:
+      "Dada uma lista de números e um alvo, retornem os índices de dois elementos distintos cuja soma seja o alvo. Comparem a solução direta com uma usando mapa.",
+    goals: [
+      "Simular [2, 7, 11, 15] com alvo 9 no quadro",
+      "Tratar valores repetidos e ausência de solução",
+      "Implementar uma solução",
+      "Explicar complexidade de tempo e espaço",
+    ],
+    starter:
+      "// Exemplo: twoSum([2, 7, 11, 15], 9) → [0, 1]\n// Mesmo valor pode aparecer em índices diferentes.\n\nexport function twoSum(values: number[], target: number): [number, number] | null {\n  // Construa sua solução aqui.\n  return null;\n}\n",
+  },
+  {
+    id: "rate-limiter",
+    title: "Uma API que sabe dizer não",
+    category: "Backend",
+    difficulty: "Intermediário",
+    duration: "40–60 min",
+    description:
+      "Planejem um limitador de requisições por usuário. Definam o comportamento quando o limite for atingido e discutam o que muda com várias instâncias.",
+    goals: [
+      "Desenhar o caminho de uma requisição",
+      "Escolher janela fixa ou deslizante e justificar",
+      "Escrever a função de decisão",
+      "Discutir concorrência e falhas do armazenamento",
+    ],
+    starter:
+      "type Decision = { allowed: boolean; remaining: number };\n\nexport function allowRequest(userId: string, now: number): Decision {\n  // now permite testar o tempo sem depender do relógio real.\n  return { allowed: true, remaining: 0 };\n}\n",
+  },
+  {
+    id: "free",
+    title: "Uma ideia em branco",
+    category: "Livre",
+    difficulty: "Seu ritmo",
+    duration: "Sem pressa",
+    description:
+      "Uma bancada para seu próximo projeto, uma explicação ou aquela ideia que precisa sair do papel.",
+    goals: [
+      "Definir o problema",
+      "Desenhar uma proposta",
+      "Explorar com código",
+      "Registrar a próxima ação",
+    ],
+    starter:
+      "// Seu próximo projeto começa aqui.\n\nexport function helloZuno() {\n  return 'Vamos construir juntos';\n}\n",
+  },
+] as const;
+
+export type ChallengeId = (typeof challenges)[number]["id"];
+export const roomCreateSchema = z.object({
+  title: z.string().trim().min(3).max(70),
+  challengeId: z.enum(["url-shortener", "two-sum", "rate-limiter", "free"]),
+});
+export const pointSchema = z.object({
+  x: z.number().min(0).max(1600),
+  y: z.number().min(0).max(1000),
+});
+export const boardElementSchema = z.object({
+  id: z.string().uuid(),
+  kind: z.enum(["rectangle", "arrow", "pen", "note"]),
+  x: z.number().min(0).max(1600),
+  y: z.number().min(0).max(1000),
+  width: z.number().min(0).max(1600),
+  height: z.number().min(0).max(1000),
+  color: z.enum(["#c4a7ff", "#ff91d5", "#7de6d2", "#ffcf91"]),
+  text: z.string().max(200),
+  points: z.array(pointSchema).max(500),
+  version: z.number().int().min(0),
+});
+export type BoardElement = z.infer<typeof boardElementSchema>;
+export const operationSchema = z.discriminatedUnion("type", [
+  z.object({
+    id: z.string().uuid(),
+    type: z.literal("board.put"),
+    element: boardElementSchema,
+    baseVersion: z.number().int().min(-1),
+  }),
+  z.object({
+    id: z.string().uuid(),
+    type: z.literal("board.delete"),
+    elementId: z.string().uuid(),
+    baseVersion: z.number().int().min(0),
+  }),
+  z.object({
+    id: z.string().uuid(),
+    type: z.literal("code.save"),
+    code: z.string().max(40000),
+    language: z.enum(["typescript", "javascript", "python"]),
+    baseVersion: z.number().int().min(0),
+  }),
+  z.object({
+    id: z.string().uuid(),
+    type: z.literal("notes.save"),
+    notes: z.string().max(6000),
+    baseVersion: z.number().int().min(0),
+  }),
+  z.object({
+    id: z.string().uuid(),
+    type: z.literal("chat.send"),
+    text: z.string().trim().min(1).max(1500),
+  }),
+  z.object({
+    id: z.string().uuid(),
+    type: z.literal("goal.set"),
+    index: z.number().int().min(0).max(3),
+    checked: z.boolean(),
+  }),
+]);
+export type Operation = z.infer<typeof operationSchema>;
+export type RoomState = {
+  board: BoardElement[];
+  code: string;
+  language: "typescript" | "javascript" | "python";
+  codeVersion: number;
+  notes: string;
+  notesVersion: number;
+  goals: boolean[];
+  messages: { id: string; author: string; text: string; createdAt: string }[];
+  applied: string[];
+};
+export type Room = {
+  id: string;
+  title: string;
+  challengeId: ChallengeId;
+  state: RoomState;
+  revision: number;
+  updatedAt: string;
+};
+export type Presence = { id: string; name: string };
+export type OperationResult =
+  { ok: true; room: Room } | { ok: false; error: string; conflict?: boolean; room?: Room };
+export function initialRoomState(id: ChallengeId): RoomState {
+  return {
+    board: [],
+    code: challenges.find((c) => c.id === id)!.starter,
+    language: "typescript",
+    codeVersion: 0,
+    notes: "",
+    notesVersion: 0,
+    goals: [false, false, false, false],
+    messages: [],
+    applied: [],
+  };
+}

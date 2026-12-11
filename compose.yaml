@@ -1,0 +1,17 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: zuno
+      POSTGRES_USER: zuno
+      POSTGRES_PASSWORD: zuno_local
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - zuno-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zuno -d zuno"]
+      interval: 5s
+      retries: 10
+volumes:
+  zuno-postgres:

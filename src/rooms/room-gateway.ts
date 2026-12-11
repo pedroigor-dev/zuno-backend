@@ -1,0 +1,90 @@
+import { Inject } from "@nestjs/common";
+import {
+  ConnectedSocket,
+  MessageBody,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+  OnGatewayInit,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+} from "@nestjs/websockets";
+import { Server, Socket } from "socket.io";
+import { RoomService } from "./room-service";
+
+const origins = () =>
+  (process.env.WEB_ORIGINS || "http://localhost:3001,http://127.0.0.1:3001").split(",");
+@WebSocketGateway({
+  maxHttpBufferSize: 120000,
+  cors: {
+    origin: (origin: string | undefined, cb: (error: Error | null, allow?: boolean) => void) =>
+      cb(null, !origin || origins().includes(origin)),
+  },
+  allowRequest: (
+    req: { headers: { origin?: string } },
+    cb: (error: string | null, allow: boolean) => void,
+  ) => cb(null, !req.headers.origin || origins().includes(req.headers.origin)),
+})
+export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
+  @WebSocketServer() server!: Server;
+  constructor(@Inject(RoomService) private readonly rooms: RoomService) {}
+  afterInit(server: Server) {
+    server.use(async (socket, next) => {
+      try {
+        const { roomId, token, name } = socket.handshake.auth;
+        if (
+          typeof roomId !== "string" ||
+          typeof name !== "string" ||
+          name.trim().length < 2 ||
+          name.length > 32
+        )
+          throw new Error();
+        await this.rooms.read(roomId, token);
+        socket.data = { roomId, token, name: name.trim(), count: 0, until: Date.now() + 1000 };
+        next();
+      } catch {
+        next(new Error("Convite inválido ou nome não informado."));
+      }
+    });
+  }
+  async handleConnection(socket: Socket) {
+    await socket.join(socket.data.roomId);
+    try {
+      socket.emit("room.snapshot", await this.rooms.read(socket.data.roomId, socket.data.token));
+      this.presence(socket.data.roomId);
+    } catch {
+      socket.disconnect();
+    }
+  }
+  handleDisconnect(socket: Socket) {
+    if (socket.data.roomId) this.presence(socket.data.roomId);
+  }
+  private presence(roomId: string) {
+    const clients = [...(this.server.sockets.adapter.rooms.get(roomId) || [])].map((id) => ({
+      id,
+      name: this.server.sockets.sockets.get(id)?.data.name || "Visitante",
+    }));
+    this.server.to(roomId).emit("room.presence", clients);
+  }
+  @SubscribeMessage("room.operation")
+  async operation(@ConnectedSocket() socket: Socket, @MessageBody() input: unknown) {
+    if (Date.now() > socket.data.until) {
+      socket.data.count = 0;
+      socket.data.until = Date.now() + 1000;
+    }
+    if (++socket.data.count > 40)
+      return { ok: false, error: "Muitas alterações em sequência. Aguarde um instante." };
+    try {
+      const result = await this.rooms.apply(
+        socket.data.roomId,
+        socket.data.token,
+        input,
+        socket.data.name,
+      );
+      if (result.ok) this.server.to(socket.data.roomId).emit("room.snapshot", result.room);
+      return result;
+    } catch {
+      return { ok: false, error: "Não foi possível salvar. Seu rascunho continua nesta sessão." };
+    }
+  }
+}
