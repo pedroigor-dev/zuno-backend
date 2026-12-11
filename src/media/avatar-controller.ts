@@ -13,6 +13,7 @@ import type { Request, Response } from "express";
 import { randomUUID } from "node:crypto";
 import { AuthService, checkOrigin } from "../security/auth-service";
 import { AvatarStorage } from "./avatar-storage";
+import { ProfileService } from "./profile-service";
 import { encodeAvatar } from "./encode-avatar";
 export type AvatarMetadata = { still: string; animated: string | null };
 @Controller()
@@ -21,6 +22,7 @@ export class AvatarController {
   constructor(
     @Inject(AuthService) private auth: AuthService,
     @Inject(AvatarStorage) private storage: AvatarStorage,
+    @Inject(ProfileService) private profiles: ProfileService,
   ) {}
   @Get("profile/me") async profile(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     res.setHeader("Cache-Control", "no-store");
@@ -60,6 +62,7 @@ export class AvatarController {
         await tx.put(`avatar:${user.id}`, avatar, Number.MAX_SAFE_INTEGER);
         return previous;
       });
+      this.profiles.changed(user.id, avatar);
       if (old) await this.clean(old);
       return { avatar };
     } catch (e) {
@@ -81,6 +84,7 @@ export class AvatarController {
       await tx.remove(`avatar:${user.id}`);
       return previous;
     });
+    this.profiles.changed(user.id, null);
     if (old) await this.clean(old);
     return { avatar: null };
   }

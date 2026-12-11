@@ -1,4 +1,4 @@
-import { Inject } from "@nestjs/common";
+import { Inject, type OnModuleDestroy } from "@nestjs/common";
 import {
   ConnectedSocket,
   MessageBody,
@@ -13,6 +13,7 @@ import { Server, Socket } from "socket.io";
 import { AuthService } from "../security/auth-service";
 import type { Request } from "express";
 import { RoomService } from "./room-service";
+import { ProfileService } from "../media/profile-service";
 import { VoiceService } from "./voice-service";
 
 const origins = () =>
@@ -29,14 +30,31 @@ const origins = () =>
     cb: (error: string | null, allow: boolean) => void,
   ) => cb(null, !!req.headers.origin && origins().includes(req.headers.origin)),
 })
-export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
+export class RoomGateway
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
+{
+  private unsubscribeProfile?: () => void;
+  onModuleDestroy() {
+    this.unsubscribeProfile?.();
+  }
   @WebSocketServer() server!: Server;
   constructor(
     @Inject(RoomService) private readonly rooms: RoomService,
     @Inject(AuthService) private readonly accounts: AuthService,
     @Inject(VoiceService) private readonly voice: VoiceService,
+    @Inject(ProfileService) private readonly profiles: ProfileService,
   ) {}
   afterInit(server: Server) {
+    this.unsubscribeProfile = this.profiles.subscribe((userId, avatar) => {
+      const rooms = new Set<string>();
+      for (const socket of server.sockets.sockets.values()) {
+        if (socket.data.userId !== userId) continue;
+        socket.data.avatar = avatar;
+        rooms.add(socket.data.roomId);
+        this.voice.updateAvatar(server, socket, avatar);
+      }
+      for (const roomId of rooms) this.presence(roomId);
+    });
     server.use(async (socket, next) => {
       try {
         const { roomId, token, name } = socket.handshake.auth;
@@ -50,7 +68,15 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         const user = await this.accounts.identity(socket.request as Request);
         await this.accounts.limit("connections:" + user.id, 60, 60000);
         await this.rooms.read(roomId, token);
-        socket.data = { roomId, token, name: name.trim(), count: 0, until: Date.now() + 1000 };
+        socket.data = {
+          roomId,
+          token,
+          userId: user.id,
+          avatar: await this.profiles.avatar(user.id),
+          name: name.trim(),
+          count: 0,
+          until: Date.now() + 1000,
+        };
         next();
       } catch {
         next(new Error("Convite inválido ou nome não informado."));
@@ -67,6 +93,7 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     try {
       socket.emit("room.snapshot", await this.rooms.read(socket.data.roomId, socket.data.token));
       this.presence(socket.data.roomId);
+      socket.emit("voice.channels", this.voice.channels(socket.data.roomId));
     } catch {
       socket.disconnect();
     }
@@ -126,6 +153,7 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     const clients = [...(this.server.sockets.adapter.rooms.get(roomId) || [])].map((id) => ({
       id,
       name: this.server.sockets.sockets.get(id)?.data.name || "Visitante",
+      avatar: this.server.sockets.sockets.get(id)?.data.avatar || null,
     }));
     this.server.to(roomId).emit("room.presence", clients);
   }

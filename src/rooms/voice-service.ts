@@ -7,6 +7,7 @@ import {
   voiceChannelSchema,
   voiceSignalSchema,
   voiceStateSchema,
+  type ProfileAvatar,
   type VoiceChannel,
   type VoiceConfig,
   type VoiceMember,
@@ -70,10 +71,32 @@ export class VoiceService {
       revision: this.revision,
       members: [...this.members.values()]
         .filter((m) => m.roomId === roomId && m.channel === channel)
-        .map(({ id, session, name, muted, deafened }) => ({ id, session, name, muted, deafened })),
+        .map(({ id, session, name, muted, deafened, avatar }) => ({
+          id,
+          session,
+          name,
+          muted,
+          deafened,
+          avatar,
+        })),
     };
   }
+  channels(roomId: string) {
+    return {
+      revision: this.revision,
+      lounge: this.roster(roomId, "lounge").members,
+      focus: this.roster(roomId, "focus").members,
+    };
+  }
+  updateAvatar(server: Server, socket: Socket, avatar: ProfileAvatar | null) {
+    const member = this.members.get(socket.id);
+    if (!member) return;
+    member.avatar = avatar;
+    this.revision++;
+    this.broadcast(server, member.roomId, member.channel);
+  }
   private broadcast(server: Server, roomId: string, channel: VoiceChannel) {
+    server.to(roomId).emit("voice.channels", this.channels(roomId));
     const roster = this.roster(roomId, channel);
     for (const member of roster.members) server.to(member.id).emit("voice.members", roster);
   }
@@ -90,6 +113,7 @@ export class VoiceService {
       id: socket.id,
       session: randomUUID(),
       name: socket.data.name,
+      avatar: socket.data.avatar || null,
       muted: false,
       deafened: false,
     };

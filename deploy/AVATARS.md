@@ -34,3 +34,9 @@ Leave the endpoint unset for AWS S3 and set the appropriate AWS region. Grant ac
 4. Add durable cleanup retries, storage/egress budgets, metrics, moderation/reporting and load tests. A storage adapter alone is not evidence of large-scale capacity.
 
 References: [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/), [R2 and cache](https://developers.cloudflare.com/cache/interaction-cloudflare-products/r2/), [Sharp input limits](https://sharp.pixelplumbing.com/api-constructor/).
+
+## Live presence
+
+Profile changes notify the connected sockets belonging to the authenticated account. Their Studio presence and voice roster receive the new media keys, including deletion, without recreating audio sessions. New sockets load the account metadata from the store; avatar fields supplied in a socket handshake are ignored. Account IDs, media bytes and credentials are not broadcast.
+
+This notification bus and voice presence are in-process. Before deploying several API replicas, add a shared event transport and compatible room/voice routing; S3 storage alone does not synchronize replicas. Test coverage uses two different accounts, a passive same-room observer and a separate-room participant, including GIF updates while connected and disconnect cleanup.

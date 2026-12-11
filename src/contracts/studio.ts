@@ -241,7 +241,8 @@ export type Room = {
   revision: number;
   updatedAt: string;
 };
-export type Presence = { id: string; name: string };
+export type ProfileAvatar = { still: string; animated: string | null };
+export type Presence = { id: string; name: string; avatar?: ProfileAvatar | null };
 export const voiceChannelSchema = z.enum(["lounge", "focus"]);
 export type VoiceChannel = z.infer<typeof voiceChannelSchema>;
 export const voiceStateSchema = z.object({ muted: z.boolean(), deafened: z.boolean() }).strict();
@@ -268,12 +269,14 @@ export const voiceSignalSchema = z
   .refine((v) => !!v.description !== !!v.candidate);
 export type VoiceSignal = z.infer<typeof voiceSignalSchema>;
 export type VoiceMember = {
+  avatar?: ProfileAvatar | null;
   id: string;
   session: string;
   name: string;
   muted: boolean;
   deafened: boolean;
 };
+export type VoiceChannels = { revision: number; lounge: VoiceMember[]; focus: VoiceMember[] };
 export type VoiceRoster = { revision: number; members: VoiceMember[] };
 export type VoiceConfig = {
   iceServers: { urls: string[]; username?: string; credential?: string }[];

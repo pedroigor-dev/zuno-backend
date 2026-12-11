@@ -7,6 +7,7 @@ import { Controller, Get, Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { json, raw, type Request, type Response, type NextFunction } from "express";
 import { AvatarController } from "./media/avatar-controller";
+import { ProfileService } from "./media/profile-service";
 import { AvatarStorage } from "./media/avatar-storage";
 import { checkOrigin } from "./security/auth-service";
 import { RoomStore } from "./rooms/room-store";
@@ -37,6 +38,7 @@ class HealthController {
     AuthService,
     SecurityStore,
     AvatarStorage,
+    ProfileService,
   ],
 })
 class AppModule {}
