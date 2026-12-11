@@ -1,0 +1,39 @@
+# Public deployment preparation
+
+The local Compose environment is **not** a public hosting recipe. Do not forward its ports to the internet. These two templates separate the application from the privileged sandbox worker; they do not provision servers, TLS, DNS, a firewall, or gVisor.
+
+## Identity and sessions
+
+Register a GitHub OAuth App with the real frontend homepage and the exact callback `https://api.YOUR-DOMAIN/auth/github/callback`. Configure its client ID/secret in the API environment, never in Next.js public variables. The authorization request asks for public profile identity only, without repository or email scopes. It uses a random browser-bound, single-use state and PKCE S256. GitHub tokens are discarded after fetching the profile.
+
+The frontend and API must share a registrable domain (for example `zuno.example.com` and `api.example.com`), both using HTTPS. Cross-site provider hosting domains will not work with the intentionally restrictive SameSite cookie. Set `NEXT_PUBLIC_STUDIO_API_URL` before the frontend build; set `PUBLIC_WEB_URL`, `WEB_ORIGINS` and `GITHUB_CALLBACK_URL` on the API. Do not use wildcard CORS origins. Session cookies are HttpOnly, SameSite=Lax, Secure with the `__Host-` prefix in public mode; session hashes and expiry are stored in PostgreSQL. Sessions expire after seven days. Logout revokes the current session; sockets revalidate each edit and disconnect passive revoked sessions within 30 seconds. An account **and** the room invitation are required. Room invitations still grant shared editing; owner/moderator roles and invitation rotation are not implemented.
+
+Use a trusted TLS reverse proxy for the API and WebSocket upgrade. Preserve Origin; do not log Cookie, Authorization, OAuth callback queries, or invite fragments. The API intentionally does not trust forwarded IP headers: IP login throttling groups requests behind a proxy. Apply a separate, correctly configured per-client rate limit at the trusted edge before wider rollout. Add response security headers (HSTS, nosniff, Referrer-Policy) at the edge and configure backups, retention and alerting. The API host has no Docker socket.
+
+## Quotas
+
+- Ten room creations per account per UTC day.
+- Ten execution attempts per minute and 50 per UTC day per account.
+- A global ceiling of 1,000 execution attempts per UTC day.
+- One running job per account and room; two across the application.
+- Atomic reservations under a shared PostgreSQL transaction/advisory lock; replica restarts cannot reset usage. Thirty-second leases recover abandoned reservations.
+- Valid attempts consume quota even if the runner later fails; invalid input/authentication is rejected before reserving an execution. This avoids using failures to bypass limits.
+
+The database stores account ID, session, quota and lease metadata, not execution source/stdout. The room's explicitly shared code remains in its room document. SQLite remains a single-process development alternative. Limits are conservative beta defaults, not a billing system or full anti-abuse service; multiple accounts still require operational monitoring.
+
+## Dedicated execution worker
+
+1. Provision a dedicated, replaceable Linux VM. Do not put application/database credentials, user data, CI credentials or other workloads on it.
+2. Install Docker and [gVisor/runsc](https://gvisor.dev/docs/user_guide/quick_start/docker/) from official sources and verify resource-limit behavior on that host. No automatic fallback to runc is allowed in public mode.
+3. Pull reviewed Node 24 and Python 3.13 images, record their `repo@sha256:...` digests and set `NODE_SANDBOX_IMAGE`/`PYTHON_SANDBOX_IMAGE`. Images must already exist locally; execution uses `--pull=never`. Schedule updates and re-run isolation tests after updating.
+4. Generate a new shared `RUNNER_SECRET` using a cryptographic generator; configure the API and worker via a secret manager or ignored environment file. Run `docker compose -f deploy/worker.compose.yaml --env-file <private-file> up --build -d` on the worker.
+5. Configure a TLS reverse proxy forwarding to loopback port 3010, enforce a small request body and 25-second deadline, and restrict inbound access to the API host/private network. Keep the host patched and block cloud metadata access at the host firewall. The worker's Docker socket is privileged; do not expose its service publicly without the firewall and TLS boundary.
+6. Initially run the API template with `EXECUTION_ENABLED=false`. When the worker passes smoke/isolation tests on the actual host, configure its HTTPS URL, then enable execution. The API checks the authenticated worker's runtime/mode before submitting public jobs. Missing credentials, local auth, incorrect worker mode or absent runsc fail closed.
+
+Containers run without network, root privileges, capabilities, host mounts or inherited secrets; they have a read-only filesystem, a bounded tmpfs, CPU/memory/process limits, a seven-second deadline, 64 KiB combined output and orphan cleanup. gVisor reduces exposure to the host kernel; **it is not an absolute security guarantee**. A compromised trusted worker has control of its dedicated Docker host, which is why host separation is required.
+
+## Verification before enabling public execution
+
+Local tests cover sessions/expiry/revocation, CSRF, OAuth state/PKCE, durable concurrent quotas, room isolation, task conflicts and Docker execution (timeout, output flood, no network/socket/secrets and cleanup). GitHub OAuth credentials and a remote gVisor host are not part of the local automated test environment. Complete the real GitHub login on the deployed domain, check Secure cookie behavior, execute the isolation test suite against the dedicated worker, test a restart, confirm firewall restrictions and set usage/host alerts before opening the beta.
+
+References: [GitHub OAuth authorization](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps), [gVisor documentation](https://gvisor.dev/docs/).

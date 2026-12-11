@@ -1,0 +1,22 @@
+# Run ONLY on a dedicated disposable Linux VM with Docker + gVisor/runsc.
+# A TLS reverse proxy on this host forwards authenticated API requests to 127.0.0.1:3010.
+# Firewall the proxy to the API host/private network. Do not run the API or database here.
+services:
+  runner:
+    build: ../runner
+    restart: unless-stopped
+    environment:
+      ZUNO_DEPLOYMENT: public
+      SANDBOX_RUNTIME: runsc
+      RUNNER_SECRET: ${RUNNER_SECRET:?Use a unique random secret of 32+ characters}
+      NODE_SANDBOX_IMAGE: ${NODE_SANDBOX_IMAGE:?Use a pre-pulled image pinned by digest}
+      PYTHON_SANDBOX_IMAGE: ${PYTHON_SANDBOX_IMAGE:?Use a pre-pulled image pinned by digest}
+    ports:
+      - "127.0.0.1:3010:3010"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 192m
+    pids_limit: 64

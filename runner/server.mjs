@@ -6,13 +6,24 @@ import { promisify } from "node:util";
 const exec = promisify(execFile);
 const secret = process.env.RUNNER_SECRET;
 if (!secret || secret.length < 32) throw new Error("Configure RUNNER_SECRET (32+ characters).");
+const deployment = process.env.ZUNO_DEPLOYMENT || "local";
+const runtime = process.env.SANDBOX_RUNTIME || "runc";
+if (!["local", "public"].includes(deployment)) throw new Error("Invalid deployment mode.");
+if (!["runc", "runsc"].includes(runtime)) throw new Error("Unsupported sandbox runtime.");
+if (deployment === "public" && runtime !== "runsc")
+  throw new Error("Public execution requires gVisor/runsc; no fallback.");
 const active = new Set();
 const LIMIT = 64 * 1024;
 const images = {
-  javascript: "node:24-alpine",
-  typescript: "node:24-alpine",
-  python: "python:3.13-alpine",
+  javascript: process.env.NODE_SANDBOX_IMAGE || "node:24-alpine",
+  typescript: process.env.NODE_SANDBOX_IMAGE || "node:24-alpine",
+  python: process.env.PYTHON_SANDBOX_IMAGE || "python:3.13-alpine",
 };
+if (
+  deployment === "public" &&
+  !Object.values(images).every((image) => /^[a-z0-9./:_-]+@sha256:[a-f0-9]{64}$/.test(image))
+)
+  throw new Error("Public sandbox images must be pinned by SHA-256 digest.");
 const nodeBootstrap = `const fs=require('node:fs'),cp=require('node:child_process');let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>{const p=JSON.parse(s),f='/tmp/main.'+(p.language==='typescript'?'mts':'mjs');fs.writeFileSync(f,p.code);const c=cp.spawn(process.execPath,['--max-old-space-size=96',f],{stdio:['pipe','inherit','inherit'],env:{PATH:process.env.PATH,HOME:'/tmp'}});c.stdin.on('error',()=>{});c.stdin.end(p.stdin);c.on('exit',n=>process.exit(n??1));});`;
 const pythonBootstrap = `import sys,json,subprocess,os\np=json.load(sys.stdin)\nf='/tmp/main.py'\nopen(f,'w').write(p['code'])\nr=subprocess.run([sys.executable,'-I','-B','-u',f],input=p['stdin'].encode(),env={'PATH':os.environ['PATH'],'HOME':'/tmp'})\nsys.exit(r.returncode if r.returncode>=0 else 1)`;
 
@@ -49,6 +60,8 @@ export async function execute(input) {
     "--rm",
     "-i",
     "--pull=never",
+    "--runtime",
+    runtime,
     "--name",
     name,
     "--label",
@@ -127,6 +140,7 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(data));
   };
   if (!authorized(req.headers.authorization)) return reply(401, { error: "Unauthorized" });
+  if (req.method === "GET" && req.url === "/health") return reply(200, { deployment, runtime });
   if (req.method !== "POST" || req.url !== "/execute") return reply(404, { error: "Not found" });
   if (active.size >= 2)
     return reply(429, { error: "Bancadas ocupadas. Tente novamente em alguns segundos." });

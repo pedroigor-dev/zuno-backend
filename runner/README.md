@@ -23,3 +23,7 @@ O executor usa `--pull=never`: imagens ausentes causam falha, sem downloads dura
 Docker compartilha o kernel e não é uma garantia absoluta contra código hostil. O socket dá ao serviço executor poder sobre o daemon. Esta configuração é para uso local controlado, com API vinculada a 127.0.0.1. Antes de abrir um serviço público: hospede o executor em máquina dedicada sem dados sensíveis, use isolamento adicional como gVisor ou microVM, autenticação por usuário, quotas persistentes, imagens por digest, auditoria e proteção contra abuso. Não exponha o socket ou o endpoint interno.
 
 Referências: [Docker run](https://docs.docker.com/engine/containers/run/), [seccomp](https://docs.docker.com/engine/security/seccomp/).
+
+## Modo público
+
+A implementação agora inclui autenticação e cotas persistentes na API. O worker em `ZUNO_DEPLOYMENT=public` recusa iniciar sem `SANDBOX_RUNTIME=runsc` e imagens por digest, sem fallback. Use o [roteiro e os templates de hosts separados](../deploy/README.md); a configuração local acima não habilita um serviço público.

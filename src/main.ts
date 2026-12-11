@@ -1,4 +1,8 @@
 import "reflect-metadata";
+import { AuthService } from "./security/auth-service";
+import { AuthController } from "./security/auth-controller";
+import { SecurityStore } from "./security/security-store";
+import { validateDeployment } from "./security/deployment";
 import { Controller, Get, Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { json } from "express";
@@ -14,14 +18,16 @@ class HealthController {
   }
 }
 @Module({
-  controllers: [HealthController, RoomController, ExecutionController],
-  providers: [RoomStore, RoomService, RoomGateway],
+  controllers: [HealthController, RoomController, ExecutionController, AuthController],
+  providers: [RoomStore, RoomService, RoomGateway, AuthService, SecurityStore],
 })
 class AppModule {}
 export async function createApp() {
+  validateDeployment();
   const app = await NestFactory.create(AppModule, { logger: ["error", "warn"], bodyParser: false });
   app.use(json({ limit: "128kb" }));
   app.enableCors({
+    credentials: true,
     origin: (process.env.WEB_ORIGINS || "http://localhost:3001,http://127.0.0.1:3001").split(","),
   });
   app.enableShutdownHooks();

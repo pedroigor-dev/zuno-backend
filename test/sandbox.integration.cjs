@@ -7,15 +7,26 @@ test(
   { skip: !process.env.TEST_SANDBOX, timeout: 120000 },
   async () => {
     const base = "http://127.0.0.1:3002";
+    const login = await fetch(base + "/auth/development", {
+      method: "POST",
+      headers: { Origin: "http://localhost:3001" },
+    });
+    assert.equal(login.status, 201);
+    const session = login.headers.get("set-cookie").split(";")[0];
+    const authHeaders = { Cookie: session, Origin: "http://localhost:3001" };
     const create = await fetch(base + "/rooms", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders },
       body: JSON.stringify({ title: "Sandbox integration checks", challengeId: "free" }),
     });
     assert.equal(create.status, 201);
     const { room, token } = await create.json();
     const endpoint = base + "/rooms/" + room.id + "/executions";
-    const headers = { "Content-Type": "application/json", Authorization: "Bearer " + token };
+    const headers = {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+      ...authHeaders,
+    };
     const rejected = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

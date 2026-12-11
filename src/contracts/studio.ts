@@ -146,7 +146,41 @@ export const drawingSchema = z
   })
   .refine((v) => JSON.stringify(v).length <= 2000000, "Quadro acima de 2 MB.");
 export type Drawing = z.infer<typeof drawingSchema>;
+export const taskSchema = z.object({
+  id: z.string().min(1).max(100),
+  title: z.string().trim().min(1).max(180),
+  description: z.string().max(1500).default(""),
+  status: z.enum(["todo", "doing", "done"]),
+  version: z.number().int().min(0),
+});
+export type StudioTask = z.infer<typeof taskSchema>;
+export function roomTasks(room: Room): StudioTask[] {
+  return (
+    room.state.tasks ??
+    challenges
+      .find((c) => c.id === room.challengeId)!
+      .goals.map((title, i) => ({
+        id: `goal-${i}`,
+        title,
+        description: "",
+        status: room.state.goals[i] ? "done" : "todo",
+        version: 0,
+      }))
+  );
+}
 export const operationSchema = z.discriminatedUnion("type", [
+  z.object({
+    id: z.string().uuid(),
+    type: z.literal("task.put"),
+    task: taskSchema,
+    baseVersion: z.number().int().min(-1),
+  }),
+  z.object({
+    id: z.string().uuid(),
+    type: z.literal("task.delete"),
+    taskId: z.string().max(100),
+    baseVersion: z.number().int().min(0),
+  }),
   z.object({ id: z.string().uuid(), type: z.literal("drawing.merge"), drawing: drawingSchema }),
   z.object({
     id: z.string().uuid(),
@@ -187,6 +221,7 @@ export const operationSchema = z.discriminatedUnion("type", [
 ]);
 export type Operation = z.infer<typeof operationSchema>;
 export type RoomState = {
+  tasks?: StudioTask[];
   drawing?: Drawing;
   board: BoardElement[];
   code: string;

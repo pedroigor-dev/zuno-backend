@@ -10,6 +10,8 @@ import {
   OnGatewayDisconnect,
 } from "@nestjs/websockets";
 import { Server, Socket } from "socket.io";
+import { AuthService } from "../security/auth-service";
+import type { Request } from "express";
 import { RoomService } from "./room-service";
 
 const origins = () =>
@@ -17,17 +19,21 @@ const origins = () =>
 @WebSocketGateway({
   maxHttpBufferSize: 2500000,
   cors: {
+    credentials: true,
     origin: (origin: string | undefined, cb: (error: Error | null, allow?: boolean) => void) =>
-      cb(null, !origin || origins().includes(origin)),
+      cb(null, !!origin && origins().includes(origin)),
   },
   allowRequest: (
     req: { headers: { origin?: string } },
     cb: (error: string | null, allow: boolean) => void,
-  ) => cb(null, !req.headers.origin || origins().includes(req.headers.origin)),
+  ) => cb(null, !!req.headers.origin && origins().includes(req.headers.origin)),
 })
 export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer() server!: Server;
-  constructor(@Inject(RoomService) private readonly rooms: RoomService) {}
+  constructor(
+    @Inject(RoomService) private readonly rooms: RoomService,
+    @Inject(AuthService) private readonly accounts: AuthService,
+  ) {}
   afterInit(server: Server) {
     server.use(async (socket, next) => {
       try {
@@ -39,6 +45,8 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
           name.length > 32
         )
           throw new Error();
+        const user = await this.accounts.identity(socket.request as Request);
+        await this.accounts.limit("connections:" + user.id, 60, 60000);
         await this.rooms.read(roomId, token);
         socket.data = { roomId, token, name: name.trim(), count: 0, until: Date.now() + 1000 };
         next();
@@ -48,6 +56,10 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     });
   }
   async handleConnection(socket: Socket) {
+    const expiry = setInterval(() => {
+      void this.accounts.identity(socket.request as Request).catch(() => socket.disconnect(true));
+    }, 30000);
+    socket.once("disconnect", () => clearInterval(expiry));
     await socket.join(socket.data.roomId);
     try {
       socket.emit("room.snapshot", await this.rooms.read(socket.data.roomId, socket.data.token));
@@ -75,6 +87,7 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     if (++socket.data.count > 40)
       return { ok: false, error: "Muitas alterações em sequência. Aguarde um instante." };
     try {
+      await this.accounts.identity(socket.request as Request);
       const result = await this.rooms.apply(
         socket.data.roomId,
         socket.data.token,

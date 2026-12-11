@@ -1,4 +1,6 @@
-import { Body, Controller, Headers, HttpException, Inject, Param, Post } from "@nestjs/common";
+import { Body, Controller, Headers, HttpException, Inject, Param, Post, Req } from "@nestjs/common";
+import type { Request } from "express";
+import { AuthService, checkOrigin, publicMode } from "../security/auth-service";
 import { z } from "zod";
 import { RoomService } from "./room-service";
 const schema = z.object({
@@ -10,13 +12,21 @@ const schema = z.object({
 export class ExecutionController {
   private active = new Set<string>();
   private last = new Map<string, number>();
-  constructor(@Inject(RoomService) private readonly rooms: RoomService) {}
+  constructor(
+    @Inject(RoomService) private readonly rooms: RoomService,
+    @Inject(AuthService) private readonly accounts: AuthService,
+  ) {}
   @Post(":id/executions")
   async run(
     @Param("id") id: string,
     @Headers("authorization") auth: string,
     @Body() body: unknown,
+    @Req() req: Request,
   ) {
+    const user = await this.accounts.identity(req);
+    checkOrigin(req);
+    if (publicMode() && process.env.EXECUTION_ENABLED !== "true")
+      throw new HttpException("Execu��o temporariamente desativada.", 503);
     await this.rooms.read(id, auth?.replace(/^Bearer /, ""));
     const input = schema.safeParse(body);
     if (!input.success) throw new HttpException("Código ou entrada inválidos.", 400);
@@ -29,6 +39,20 @@ export class ExecutionController {
         "Aguarde a execução atual ou tente novamente em alguns segundos.",
         429,
       );
+    if (publicMode()) {
+      try {
+        const health = await fetch(`${process.env.RUNNER_URL}/health`, {
+          headers: { Authorization: `Bearer ${process.env.RUNNER_SECRET}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        const config = (await health.json()) as { deployment: string; runtime: string };
+        if (!health.ok || config.deployment !== "public" || config.runtime !== "runsc")
+          throw new Error();
+      } catch {
+        throw new HttpException("O executor p�blico n�o confirmou o isolamento exigido.", 503);
+      }
+    }
+    const lease = await this.accounts.reserve(user, id);
     this.active.add(id);
     this.last.set(id, now);
     try {
@@ -52,6 +76,7 @@ export class ExecutionController {
       throw new HttpException("Não foi possível executar. Tente novamente.", 503);
     } finally {
       this.active.delete(id);
+      await this.accounts.release(lease);
     }
   }
 }

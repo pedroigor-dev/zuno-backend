@@ -1,6 +1,6 @@
 # Zuno Studio · API
 
-Backend do [Zuno](https://github.com/pedroigor-dev/zuno): salas colaborativas com quadro, código, decisões, checklist e conversa. **NestJS + TypeScript + Socket.IO + PostgreSQL**, em um repositório independente do frontend.
+Backend do [Zuno](https://github.com/pedroigor-dev/zuno): salas colaborativas com quadro, código, decisões, tarefas Kanban e conversa. **NestJS + TypeScript + Socket.IO + PostgreSQL**, em um repositório independente do frontend.
 
 ## Começar com Docker
 
@@ -21,7 +21,7 @@ docker compose ps
 
 O Compose é uma configuração **local**, não de produção. As credenciais de demonstração devem ser substituídas em qualquer hospedagem. Não use `docker compose down -v` se quiser preservar os dados.
 
-Execute o frontend no repositório irmão `../zuno`, com `npm ci` e `npm run dev`. Abra `http://localhost:3001/studio`.
+Execute o frontend no repositório irmão `../zuno`, com `npm ci` e `npm run dev`. Abra `http://localhost:3001/`, clique em Zuno Studio e use “Entrar no ambiente local”. A bancada abre dentro da comunidade. `/studio` continua disponível como catálogo de desafios.
 
 ## Desenvolvimento com Node
 
@@ -70,9 +70,9 @@ sequenceDiagram
     API-->>B: room.snapshot
 ```
 
-`POST /rooms` recebe `{ title, challengeId }` e retorna `{ room, token }`. `GET /rooms/:id` exige `Authorization: Bearer <token>`. O token aleatório de 256 bits é retornado na criação; apenas seu hash SHA-256 é armazenado no banco.
+`POST /rooms` recebe `{ title, challengeId }` e retorna `{ room, token }`. Todas as rotas de salas exigem cookie de sessão. `GET /rooms/:id` também exige `Authorization: Bearer <token>`. Requisições de escrita exigem Origin permitido. O token aleatório de 256 bits é retornado na criação; apenas seu hash SHA-256 é armazenado no banco.
 
-O handshake Socket.IO recebe `{ roomId, token, name }` em `auth`. Eventos do servidor: `room.snapshot`, `room.presence`. Alterações usam `room.operation` com confirmação `{ ok, room?, error?, conflict? }`.
+O handshake Socket.IO recebe `{ roomId, token, name }` em `auth`, além do cookie de sessão e Origin permitido. Eventos do servidor: `room.snapshot`, `room.presence`. Alterações usam `room.operation` com confirmação `{ ok, room?, error?, conflict? }`.
 
 | Operação                     | Controle                                                          |
 | ---------------------------- | ----------------------------------------------------------------- |
@@ -126,12 +126,22 @@ Os testes ignoram a `DATABASE_URL` da aplicação e só usam PostgreSQL com `TES
 
 ## Escopo e limites
 
-- O convite dá acesso de leitura e escrita. Não há contas, identidade verificada, papéis, expiração ou revogação nesta versão.
+- O acesso exige conta autenticada e convite. GitHub OAuth com PKCE, sessões HttpOnly revogáveis e cotas persistentes estão implementados. O convite ainda não tem expiração, rotação ou papéis; trate-o como uma chave compartilhada.
 - WebSocket é restrito às origens configuradas, com validação de mensagens e limite de 40 operações por segundo por conexão. Criação de salas tem limite por IP, em memória.
 - Quadro Excalidraw: 500 elementos incluindo exclusões, 3.000 pontos por traço e 2 MB por cena. Imagens locais PNG/JPEG/WebP; SVG e conteúdo web incorporado não são aceitos. Há 200 mensagens recentes, código de 40 mil caracteres e decisões de 6 mil caracteres por sala.
-- O backend foi projetado para **uma instância**. O broadcast e a presença não são distribuídos; escalabilidade horizontal requer adaptador, limites compartilhados e testes próprios.
-- `POST /rooms/:id/executions` executa o rascunho em um container descartável pelo serviço privado `runner`. Exige o mesmo token da sala. A API nunca executa código no próprio processo. Leia o [modelo de isolamento e seus limites](runner/README.md) antes de qualquer exposição pública.
+- O backend foi projetado para **uma instância**. O broadcast e a presença não são distribuídos; escalabilidade horizontal da colaboração requer adaptador e testes próprios. Sessões, cotas e reservas de execução já são compartilhadas pelo PostgreSQL.
+- `POST /rooms/:id/executions` executa o rascunho em um container descartável pelo serviço privado `runner`. Exige sessão, Origin autorizado, token da sala e disponibilidade nas cotas. A API nunca executa código no próprio processo. Leia o [modelo de isolamento e seus limites](runner/README.md) antes de qualquer exposição pública.
 - O documento inteiro é transmitido a cada alteração. Antes de salas grandes, medir tráfego e introduzir deltas, compactação e testes de carga.
 - O health check confirma o processo após inicialização; não substitui monitoramento contínuo de saúde do banco.
 
 Esta é uma entrega funcional para desenvolvimento e validação do produto, sem alegação de prontidão para produção pública.
+
+## Autenticação, cotas e publicação
+
+A API oferece `GET /auth/me`, `GET /auth/github`, callback GitHub e `POST /auth/logout`. O endpoint `/auth/development` usa uma identidade local fixa e só existe quando explicitamente habilitado fora do modo público. O Compose local habilita esse fluxo; não use essa configuração na internet.
+
+Contas têm 10 execuções/minuto, 50/dia UTC e 10 criações de sala/dia. Reservas atômicas limitam a uma execução por pessoa/sala e duas globais, com teto global de 1.000 tentativas/dia. Reiniciar não apaga o consumo. Testes cobrem PKCE/state, revogação/expiração, CSRF, concorrência e recuperação após reinício.
+
+`task.put` / `task.delete` usam versão por cartão e migram o checklist existente. São até 80 cartões, com título, descrição e status; tarefas do desafio não podem ser excluídas.
+
+Os [templates e o roteiro de publicação](deploy/README.md) separam API e executor. O modo público exige HTTPS, PostgreSQL, GitHub OAuth e, para executar código, worker dedicado com gVisor e imagens por digest. Nenhum servidor externo foi provisionado por esses arquivos.

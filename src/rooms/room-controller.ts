@@ -9,13 +9,20 @@ import {
   Post,
   Req,
 } from "@nestjs/common";
+import { AuthService, checkOrigin } from "../security/auth-service";
 import type { Request } from "express";
 import { RoomService } from "./room-service";
 @Controller("rooms")
 export class RoomController {
   private attempts = new Map<string, { count: number; until: number }>();
-  constructor(@Inject(RoomService) private readonly rooms: RoomService) {}
+  constructor(
+    @Inject(RoomService) private readonly rooms: RoomService,
+    @Inject(AuthService) private readonly accounts: AuthService,
+  ) {}
   @Post() async create(@Body() input: unknown, @Req() req: Request) {
+    const user = await this.accounts.identity(req);
+    checkOrigin(req);
+    await this.accounts.limit("rooms:" + user.id, 10, 86400000);
     const now = Date.now();
     for (const [key, value] of this.attempts) if (value.until < now) this.attempts.delete(key);
     const key = req.ip || "local";
@@ -26,7 +33,12 @@ export class RoomController {
     this.attempts.set(key, item);
     return this.rooms.create(input);
   }
-  @Get(":id") read(@Param("id") id: string, @Headers("authorization") auth?: string) {
+  @Get(":id") async read(
+    @Param("id") id: string,
+    @Req() req: Request,
+    @Headers("authorization") auth?: string,
+  ) {
+    await this.accounts.identity(req);
     return this.rooms.read(id, auth?.replace(/^Bearer /, ""));
   }
 }

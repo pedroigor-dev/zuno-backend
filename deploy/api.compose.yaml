@@ -1,0 +1,28 @@
+# Run on the API host, never on the sandbox worker host.
+# Supply variables through an ignored env file or a secrets manager.
+services:
+  api:
+    build: ..
+    restart: unless-stopped
+    environment:
+      ZUNO_DEPLOYMENT: public
+      ENABLE_DEV_AUTH: "false"
+      DATABASE_URL: ${DATABASE_URL:?Configure a production PostgreSQL database}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:?Configure the HTTPS frontend origin}
+      WEB_ORIGINS: ${PUBLIC_WEB_URL:?Configure the HTTPS frontend origin}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?Register a GitHub OAuth App}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?Configure the OAuth secret}
+      GITHUB_CALLBACK_URL: ${GITHUB_CALLBACK_URL:?Configure the HTTPS API callback}
+      EXECUTION_ENABLED: ${EXECUTION_ENABLED:-false}
+      RUNNER_URL: ${RUNNER_URL:-}
+      RUNNER_SECRET: ${RUNNER_SECRET:-}
+      RUNNER_ISOLATION: gvisor
+    ports:
+      - "127.0.0.1:3002:3002"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 128

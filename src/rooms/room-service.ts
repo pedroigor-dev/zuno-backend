@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, UnauthorizedException } from "
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   initialRoomState,
+  roomTasks,
   drawingSchema,
   operationSchema,
   roomCreateSchema,
@@ -62,7 +63,23 @@ export class RoomService {
   }
   private mutate(room: Room, op: Operation, author: string): string | null {
     const state = room.state;
-    if (op.type === "drawing.merge") {
+    if (op.type === "task.put" || op.type === "task.delete") {
+      const tasks = roomTasks(room);
+      const id = op.type === "task.put" ? op.task.id : op.taskId;
+      const old = tasks.find((t) => t.id === id);
+      if ((old?.version ?? -1) !== op.baseVersion)
+        return "Este cartão foi alterado por outra pessoa. Confira a atualização e tente novamente.";
+      if (op.type === "task.put" && !old && tasks.length >= 80)
+        return "Limite de 80 cartões por sala.";
+      if (op.type === "task.delete" && id.startsWith("goal-"))
+        return "As etapas do desafio podem ser movidas, mas não excluídas.";
+      state.tasks =
+        op.type === "task.delete"
+          ? tasks.filter((t) => t.id !== id)
+          : [...tasks.filter((t) => t.id !== id), { ...op.task, version: op.baseVersion + 1 }];
+      for (let i = 0; i < 4; i++)
+        state.goals[i] = state.tasks.find((t) => t.id === `goal-${i}`)?.status === "done";
+    } else if (op.type === "drawing.merge") {
       const current = state.drawing || { elements: [], files: {} };
       const elements = new Map(current.elements.map((e) => [e.id, e]));
       for (const incoming of op.drawing.elements) {
@@ -117,7 +134,15 @@ export class RoomService {
         ...state.messages.slice(-199),
         { id: op.id, author, text: op.text, createdAt: new Date().toISOString() },
       ];
-    } else if (op.type === "goal.set") state.goals[op.index] = op.checked;
+    } else if (op.type === "goal.set") {
+      state.goals[op.index] = op.checked;
+      if (state.tasks)
+        state.tasks = state.tasks.map((t) =>
+          t.id === `goal-${op.index}`
+            ? { ...t, status: op.checked ? "done" : "todo", version: t.version + 1 }
+            : t,
+        );
+    }
     return null;
   }
 }

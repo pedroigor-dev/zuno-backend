@@ -2,6 +2,8 @@ services:
   api:
     build: .
     environment:
+      ZUNO_DEPLOYMENT: local
+      ENABLE_DEV_AUTH: "true"
       DATABASE_URL: postgresql://zuno:zuno_local@postgres:5432/zuno
       WEB_ORIGINS: http://localhost:3001,http://127.0.0.1:3001
       RUNNER_URL: http://runner:3010

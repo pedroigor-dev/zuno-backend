@@ -11,12 +11,28 @@ if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_D
 else delete process.env.DATABASE_URL;
 process.env.SQLITE_PATH = join(temp, "test.sqlite");
 const { createApp } = require("../dist/main");
-let app, base;
+let app, base, session;
+const nativeFetch = global.fetch;
+const fetch = (url, options = {}) =>
+  nativeFetch(url, {
+    ...options,
+    headers: { Origin: "http://localhost:3001", Cookie: session, ...options.headers },
+  });
 const sockets = [];
 before(async () => {
   app = await createApp();
   await app.listen(0, "127.0.0.1");
   base = await app.getUrl();
+  if (!session)
+    await app.get(require("../dist/security/auth-service").AuthService).issue(
+      { headers: {} },
+      {
+        cookie: (name, token) => {
+          session = name + "=" + token;
+        },
+      },
+      { id: "test:" + randomUUID(), name: "Test" },
+    );
 });
 after(async () => {
   sockets.forEach((s) => s.disconnect());
@@ -36,6 +52,7 @@ async function connect(roomId, token, name = "Teste") {
   return new Promise((resolve, reject) => {
     const socket = io(base, {
       auth: { roomId, token, name },
+      extraHeaders: { Cookie: session, Origin: "http://localhost:3001" },
       transports: ["websocket"],
       reconnection: false,
     });
@@ -267,5 +284,65 @@ test("saved decisions survive closing and reopening the API", async () => {
   const restored = await connect(room.id, token);
   assert.equal(restored.snapshot.state.notes, "Persistir também após reiniciar.");
   assert.equal(restored.snapshot.state.notesVersion, 1);
+  restored.socket.disconnect();
+});
+
+test("kanban migrates existing goals, persists moves and rejects stale edits", async () => {
+  const { room, token } = await create();
+  const a = await connect(room.id, token);
+  const task = {
+    id: "goal-0",
+    title: "Definir a entrega",
+    description: "Revisar critérios",
+    status: "doing",
+    version: 0,
+  };
+  const moved = await send(a.socket, { id: randomUUID(), type: "task.put", task, baseVersion: 0 });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.room.state.tasks.find((t) => t.id === task.id).status, "doing");
+  const stale = await send(a.socket, {
+    id: randomUUID(),
+    type: "task.put",
+    task: { ...task, status: "done" },
+    baseVersion: 0,
+  });
+  assert.equal(stale.conflict, true);
+  const done = await send(a.socket, {
+    id: randomUUID(),
+    type: "task.put",
+    task: { ...task, status: "done" },
+    baseVersion: 1,
+  });
+  assert.equal(done.room.state.goals[0], true);
+  const own = { ...task, id: randomUUID(), status: "todo" };
+  assert.equal(
+    (await send(a.socket, { id: randomUUID(), type: "task.put", task: own, baseVersion: -1 })).ok,
+    true,
+  );
+  const restored = await connect(room.id, token);
+  assert.equal(restored.snapshot.state.tasks.length, 5);
+  assert.equal(
+    (
+      await send(a.socket, {
+        id: randomUUID(),
+        type: "task.delete",
+        taskId: own.id,
+        baseVersion: 0,
+      })
+    ).ok,
+    true,
+  );
+  assert.equal(
+    (
+      await send(a.socket, {
+        id: randomUUID(),
+        type: "task.delete",
+        taskId: "goal-0",
+        baseVersion: 2,
+      })
+    ).ok,
+    false,
+  );
+  a.socket.disconnect();
   restored.socket.disconnect();
 });
