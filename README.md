@@ -117,7 +117,7 @@ npm test
 Remove-Item Env:TEST_DATABASE_URL
 ```
 
-Os testes ignoram a `DATABASE_URL` da aplicação e só usam PostgreSQL com `TEST_DATABASE_URL` explícita. Cobrem entradas inválidas, token incorreto, sincronização entre clientes reais, replay de operação, versões concorrentes, limites de código, isolamento de salas e persistência após reinício. O modelo em `docs/ci.yml` roda a mesma suíte em SQLite e PostgreSQL e constrói a imagem Docker. Ele ainda não está ativo: a conexão GitHub usada neste checkout não permite publicar arquivos em `.github/workflows`. Para ativar, publique esse arquivo como `.github/workflows/ci.yml` com uma conexão que tenha permissão `workflow`.
+Os testes ignoram a `DATABASE_URL` da aplicação e só usam PostgreSQL com `TEST_DATABASE_URL` explícita. Cobrem entradas inválidas, token incorreto, sincronização entre clientes reais, replay de operação, versões concorrentes, limites de código, isolamento de salas e persistência após reinício. A CI em `.github/workflows/ci.yml` verifica formatação, executa a mesma suíte em SQLite e PostgreSQL e constrói a imagem Docker a cada push ou pull request. Acompanhe as execuções em [GitHub Actions](https://github.com/pedroigor-dev/zuno-backend/actions).
 
 ## Escopo e limites
 
