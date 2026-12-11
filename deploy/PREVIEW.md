@@ -46,7 +46,7 @@ Abra a URL HTTPS, faça login, crie uma sala e compartilhe **o convite da sala**
 
 ## Evidência de relay
 
-Em desenvolvimento, `/dev/voice-check` cria dois participantes e envia áudio sintético: não grava seu microfone. O resultado deve mostrar bytes recebidos nos dois sentidos e rota `relay` para ambos quando `VOICE_RELAY_ONLY=true` ou Metered está ativo. Essa página não disponibiliza o teste em produção. Um teste em um único computador, mesmo forçando TURN, não substitui o teste de escuta com amigos em redes diferentes.
+Em desenvolvimento, `/dev/voice-check` cria dois participantes e envia áudio sintético: não grava seu microfone. O resultado deve mostrar bytes recebidos nos dois sentidos e rota `relay` para ambos quando `VOICE_RELAY_ONLY=true` ou Metered está ativo. A página retorna 404 em produção por padrão. Somente a prévia ativa `ENABLE_VOICE_CHECK=true` no frontend para repetir o teste com login OAuth real; todas as chamadas exigem sessão e continuam sujeitas às cotas. Nessa configuração o diagnóstico também exige rota `relay` nos dois clientes. Remova a variável ao encerrar a validação. Um teste em um único computador, mesmo forçando TURN, não substitui o teste de escuta com amigos em redes diferentes.
 
 Para encerrar sem apagar o banco: `docker compose --env-file .env.preview -f deploy/preview.compose.yaml --profile authenticated down`. Revogue também a credencial TURN no painel. Não use `down -v` se quiser manter as salas.
 
@@ -58,4 +58,4 @@ Referências: [Quick Tunnels e limites](https://developers.cloudflare.com/tunnel
 - Metered: dois clientes WebRTC reais no mesmo navegador, ambos forçados a relay; receberam 1.448 e 1.559 bytes de áudio sintético, respectivamente. Mute, deafen, saída, reentrada e desconexão passaram. Não foi capturado áudio do microfone.
 - 16 testes automatizados do backend passaram, incluindo validação/expiração do provedor, resposta inválida ou excessiva, cache e cancelamento durante consulta TURN.
 - OpenRelay compartilhado foi testado e não transportou áudio nesta rede; não é oferecido como fallback silencioso.
-- O teste humano com dois dispositivos em redes diferentes e o login OAuth completo devem ser confirmados antes de anunciar disponibilidade pública.
+- GitHub OAuth validado pelo usuário e callback concluído. Na prévia HTTPS autenticada, o diagnóstico recebeu 2.086 e 2.395 bytes de áudio, com rotas relay/relay e controles aprovados. O teste de escuta humana em dois dispositivos/redes diferentes ainda deve ser realizado pelos participantes.
