@@ -76,7 +76,10 @@ export class RoomService {
           elements.set(incoming.id, incoming);
       }
       const merged = {
-        elements: [...elements.values()],
+        elements: [...elements.values()].sort((a, b) => {
+          if (typeof a.index !== "string" || typeof b.index !== "string") return 0;
+          return a.index < b.index ? -1 : a.index > b.index ? 1 : 0;
+        }),
         files: { ...current.files, ...op.drawing.files },
       };
       const parsed = drawingSchema.safeParse(merged);

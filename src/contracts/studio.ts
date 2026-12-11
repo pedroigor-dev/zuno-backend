@@ -16,7 +16,7 @@ export const challenges = [
       "Registrar limites e próximos passos",
     ],
     starter:
-      "// Desenhe o fluxo no quadro antes de implementar.\n// O editor não executa código nesta versão.\n\ntype ShortLink = { code: string; originalUrl: string };\n\nexport function shorten(url: string): ShortLink {\n  // Valide a URL e defina a estratégia de identificadores.\n  throw new Error('Implemente com seu grupo');\n}\n\nexport function resolve(code: string): string | undefined {\n  // Como encontrar o endereço original?\n  return undefined;\n}\n",
+      "// Desenhe o fluxo no quadro antes de implementar.\n// Use console.log() para mostrar o resultado no console da sala.\n\ntype ShortLink = { code: string; originalUrl: string };\n\nexport function shorten(url: string): ShortLink {\n  // Valide a URL e defina a estratégia de identificadores.\n  throw new Error('Implemente com seu grupo');\n}\n\nexport function resolve(code: string): string | undefined {\n  // Como encontrar o endereço original?\n  return undefined;\n}\n",
   },
   {
     id: "two-sum",
