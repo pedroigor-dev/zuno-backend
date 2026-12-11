@@ -4,6 +4,8 @@ services:
     environment:
       DATABASE_URL: postgresql://zuno:zuno_local@postgres:5432/zuno
       WEB_ORIGINS: http://localhost:3001,http://127.0.0.1:3001
+      RUNNER_URL: http://runner:3010
+      RUNNER_SECRET: ${RUNNER_SECRET:?Configure RUNNER_SECRET in .env}
     ports:
       - "127.0.0.1:3002:3002"
     depends_on:
@@ -20,6 +22,22 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+  runner:
+    build: ./runner
+    environment:
+      RUNNER_SECRET: ${RUNNER_SECRET:?Configure RUNNER_SECRET in .env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - default
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 192m
+    pids_limit: 64
+    # No published port. Only this trusted service has access to the Docker daemon.
   postgres:
     image: postgres:17-alpine
     environment:

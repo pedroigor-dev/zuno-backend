@@ -6,6 +6,7 @@ import { RoomStore } from "./rooms/room-store";
 import { RoomService } from "./rooms/room-service";
 import { RoomController } from "./rooms/room-controller";
 import { RoomGateway } from "./rooms/room-gateway";
+import { ExecutionController } from "./rooms/execution-controller";
 @Controller()
 class HealthController {
   @Get("health") health() {
@@ -13,7 +14,7 @@ class HealthController {
   }
 }
 @Module({
-  controllers: [HealthController, RoomController],
+  controllers: [HealthController, RoomController, ExecutionController],
   providers: [RoomStore, RoomService, RoomGateway],
 })
 class AppModule {}
