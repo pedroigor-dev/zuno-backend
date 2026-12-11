@@ -13,6 +13,7 @@ process.env.STUN_URLS = "";
 const { createApp } = require("../dist/main");
 const { AuthService } = require("../dist/security/auth-service");
 const { VoiceService } = require("../dist/rooms/voice-service");
+const { RoomGateway } = require("../dist/rooms/room-gateway");
 let app, base, cookie;
 const sockets = [];
 before(async () => {
@@ -158,4 +159,32 @@ test("public voice requires TURN and emits short-lived HMAC credentials, never t
     ])
       value === undefined ? delete process.env[key] : (process.env[key] = value);
   }
+});
+
+test("leaving while authentication is pending cancels the join instead of creating ghost presence", async () => {
+  let release;
+  const identity = new Promise((resolve) => {
+    release = resolve;
+  });
+  let joined = false;
+  const gateway = new RoomGateway(
+    {},
+    {
+      identity: () => identity,
+      limit: async () => {},
+    },
+    {
+      join: () => {
+        joined = true;
+        return { ok: true };
+      },
+      leave: () => ({ ok: true }),
+    },
+  );
+  const socket = { data: {}, connected: true, request: {} };
+  const pending = gateway.voiceJoin(socket, "lounge");
+  gateway.voiceLeave(socket);
+  release({ id: "test-user" });
+  assert.equal((await pending).ok, false);
+  assert.equal(joined, false);
 });

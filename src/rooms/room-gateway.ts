@@ -99,13 +99,16 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   }
   @SubscribeMessage("voice.join")
   async voiceJoin(@ConnectedSocket() socket: Socket, @MessageBody() channel: unknown) {
+    const attempt = (socket.data.voiceAttempt = (socket.data.voiceAttempt || 0) + 1);
     return this.voiceAction(socket, async (userId) => {
       await this.accounts.limit("voice-joins:" + userId, 20, 60000);
+      if (socket.data.voiceAttempt !== attempt) throw new Error("Entrada na voz cancelada.");
       return this.voice.join(this.server, socket, channel, userId);
     });
   }
   @SubscribeMessage("voice.leave")
   voiceLeave(@ConnectedSocket() socket: Socket) {
+    socket.data.voiceAttempt = (socket.data.voiceAttempt || 0) + 1;
     return this.voice.leave(this.server, socket);
   }
   @SubscribeMessage("voice.state")

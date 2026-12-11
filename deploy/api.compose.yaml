@@ -17,6 +17,10 @@ services:
       RUNNER_URL: ${RUNNER_URL:-}
       RUNNER_SECRET: ${RUNNER_SECRET:-}
       RUNNER_ISOLATION: gvisor
+      VOICE_ENABLED: ${VOICE_ENABLED:-false}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_SECRET: ${TURN_SECRET:-}
+      STUN_URLS: ${STUN_URLS:-}
     ports:
       - "127.0.0.1:3002:3002"
     read_only: true
