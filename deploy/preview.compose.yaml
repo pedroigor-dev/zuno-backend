@@ -27,7 +27,9 @@ services:
     pids_limit: 64
   tunnel:
     image: cloudflare/cloudflared:latest
-    command: tunnel --no-autoupdate --url http://proxy:8080
+    # Connectivity probes passed but startup hung after precheck on Docker Desktop.
+    # This skips diagnostics only; tunnel TLS/authentication remain enabled.
+    command: tunnel --no-autoupdate --no-prechecks --url http://proxy:8080
     depends_on: [proxy]
     restart: "no"
     read_only: true
@@ -39,7 +41,13 @@ services:
     build: ..
     profiles: [authenticated]
     restart: unless-stopped
+    volumes: [preview-avatars:/app/data/avatars]
     environment:
+      AVATAR_S3_BUCKET: ${AVATAR_S3_BUCKET:-}
+      AVATAR_S3_ENDPOINT: ${AVATAR_S3_ENDPOINT:-}
+      AWS_REGION: ${AWS_REGION:-auto}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       ZUNO_DEPLOYMENT: public
       ENABLE_DEV_AUTH: "false"
       EXECUTION_ENABLED: "false"
@@ -67,6 +75,7 @@ services:
     mem_limit: 512m
     pids_limit: 128
   postgres:
+    restart: unless-stopped
     image: postgres:17-alpine
     profiles: [authenticated]
     environment:
@@ -81,4 +90,5 @@ services:
     mem_limit: 256m
     pids_limit: 128
 volumes:
+  preview-avatars:
   preview-data:

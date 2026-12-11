@@ -5,7 +5,10 @@ import { SecurityStore } from "./security/security-store";
 import { validateDeployment } from "./security/deployment";
 import { Controller, Get, Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
-import { json } from "express";
+import { json, raw, type Request, type Response, type NextFunction } from "express";
+import { AvatarController } from "./media/avatar-controller";
+import { AvatarStorage } from "./media/avatar-storage";
+import { checkOrigin } from "./security/auth-service";
 import { RoomStore } from "./rooms/room-store";
 import { RoomService } from "./rooms/room-service";
 import { RoomController } from "./rooms/room-controller";
@@ -19,18 +22,49 @@ class HealthController {
   }
 }
 @Module({
-  controllers: [HealthController, RoomController, ExecutionController, AuthController],
-  providers: [RoomStore, RoomService, RoomGateway, VoiceService, AuthService, SecurityStore],
+  controllers: [
+    HealthController,
+    RoomController,
+    ExecutionController,
+    AuthController,
+    AvatarController,
+  ],
+  providers: [
+    RoomStore,
+    RoomService,
+    RoomGateway,
+    VoiceService,
+    AuthService,
+    SecurityStore,
+    AvatarStorage,
+  ],
 })
 class AppModule {}
 export async function createApp() {
   validateDeployment();
   const app = await NestFactory.create(AppModule, { logger: ["error", "warn"], bodyParser: false });
-  app.use(json({ limit: "128kb" }));
   app.enableCors({
     credentials: true,
     origin: (process.env.WEB_ORIGINS || "http://localhost:3001,http://127.0.0.1:3001").split(","),
   });
+  // Authenticate and rate-limit before accepting the raw image body.
+  app.use(
+    "/profile/avatar",
+    async (req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== "POST") return next();
+      try {
+        checkOrigin(req);
+        const auth = app.get(AuthService);
+        const user = await auth.identity(req);
+        await auth.limit(`avatar-upload:${user.id}`, 10, 3600000);
+        next();
+      } catch (e: any) {
+        res.status(e.getStatus?.() || 500).json({ message: e.message || "Upload indisponível." });
+      }
+    },
+    raw({ type: "application/octet-stream", limit: "5mb" }),
+  );
+  app.use(json({ limit: "128kb" }));
   app.enableShutdownHooks();
   return app;
 }

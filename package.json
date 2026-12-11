@@ -10,14 +10,16 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
-    "@nestjs/websockets": "^11.0.0",
     "@nestjs/platform-socket.io": "^11.0.0",
+    "@nestjs/websockets": "^11.0.0",
     "pg": "^8.16.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "sharp": "^0.35.6",
     "socket.io": "^4.8.1",
     "zod": "^4.6.7"
   },
@@ -25,11 +27,11 @@
     "ws": "^8.23.0"
   },
   "devDependencies": {
-    "@types/pg": "^8.15.0",
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
-    "typescript": "^5.9.0",
+    "@types/pg": "^8.15.0",
     "prettier": "^3.10.2",
-    "socket.io-client": "^4.8.4"
+    "socket.io-client": "^4.8.4",
+    "typescript": "^5.9.0"
   }
 }

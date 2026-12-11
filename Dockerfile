@@ -12,7 +12,7 @@ WORKDIR /app
 COPY --from=build /app/package*.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-RUN mkdir data && chown node:node data
+RUN mkdir -p data/avatars && chown -R node:node data
 USER node
 EXPOSE 3002
 CMD ["node", "dist/main.js"]

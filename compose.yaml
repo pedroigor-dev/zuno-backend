@@ -1,7 +1,13 @@
 services:
   api:
+    restart: unless-stopped
     build: .
     environment:
+      AVATAR_S3_BUCKET: ${AVATAR_S3_BUCKET:-}
+      AVATAR_S3_ENDPOINT: ${AVATAR_S3_ENDPOINT:-}
+      AWS_REGION: ${AWS_REGION:-auto}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       ZUNO_DEPLOYMENT: local
       ENABLE_DEV_AUTH: "true"
       VOICE_ENABLED: ${VOICE_ENABLED:-true}
@@ -17,6 +23,7 @@ services:
       WEB_ORIGINS: http://localhost:3001,http://127.0.0.1:3001
       RUNNER_URL: http://runner:3010
       RUNNER_SECRET: ${RUNNER_SECRET:?Configure RUNNER_SECRET in .env}
+    volumes: [avatar-data:/app/data/avatars]
     ports:
       - "127.0.0.1:3002:3002"
     depends_on:
@@ -34,6 +41,7 @@ services:
       timeout: 5s
       retries: 5
   runner:
+    restart: unless-stopped
     build: ./runner
     environment:
       RUNNER_SECRET: ${RUNNER_SECRET:?Configure RUNNER_SECRET in .env}
@@ -50,6 +58,7 @@ services:
     pids_limit: 64
     # No published port. Only this trusted service has access to the Docker daemon.
   postgres:
+    restart: unless-stopped
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: zuno
@@ -64,4 +73,5 @@ services:
       interval: 5s
       retries: 10
 volumes:
+  avatar-data:
   zuno-postgres:
