@@ -4,6 +4,10 @@ services:
     environment:
       ZUNO_DEPLOYMENT: local
       ENABLE_DEV_AUTH: "true"
+      VOICE_ENABLED: ${VOICE_ENABLED:-true}
+      STUN_URLS: ${STUN_URLS-stun:stun.l.google.com:19302}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_SECRET: ${TURN_SECRET:-}
       DATABASE_URL: postgresql://zuno:zuno_local@postgres:5432/zuno
       WEB_ORIGINS: http://localhost:3001,http://127.0.0.1:3001
       RUNNER_URL: http://runner:3010

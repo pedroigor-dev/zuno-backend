@@ -242,6 +242,47 @@ export type Room = {
   updatedAt: string;
 };
 export type Presence = { id: string; name: string };
+export const voiceChannelSchema = z.enum(["lounge", "focus"]);
+export type VoiceChannel = z.infer<typeof voiceChannelSchema>;
+export const voiceStateSchema = z.object({ muted: z.boolean(), deafened: z.boolean() }).strict();
+export const voiceSignalSchema = z
+  .object({
+    to: z.string().min(1).max(64),
+    session: z.string().uuid(),
+    targetSession: z.string().uuid(),
+    description: z
+      .object({ type: z.enum(["offer", "answer"]), sdp: z.string().min(1).max(16000) })
+      .strict()
+      .optional(),
+    candidate: z
+      .object({
+        candidate: z.string().max(2048),
+        sdpMid: z.string().max(32).nullable().optional(),
+        sdpMLineIndex: z.number().int().min(0).max(0).nullable().optional(),
+        usernameFragment: z.string().max(256).nullable().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .refine((v) => !!v.description !== !!v.candidate);
+export type VoiceSignal = z.infer<typeof voiceSignalSchema>;
+export type VoiceMember = {
+  id: string;
+  session: string;
+  name: string;
+  muted: boolean;
+  deafened: boolean;
+};
+export type VoiceRoster = { revision: number; members: VoiceMember[] };
+export type VoiceConfig = {
+  iceServers: { urls: string[]; username?: string; credential?: string }[];
+  iceTransportPolicy: "all" | "relay";
+  expiresAt: number;
+};
+export type VoiceJoinResult =
+  | { ok: true; self: VoiceMember; roster: VoiceRoster; config: VoiceConfig }
+  | { ok: false; error: string };
 export type OperationResult =
   { ok: true; room: Room } | { ok: false; error: string; conflict?: boolean; room?: Room };
 export function initialRoomState(id: ChallengeId): RoomState {

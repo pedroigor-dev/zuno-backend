@@ -13,6 +13,7 @@ import { Server, Socket } from "socket.io";
 import { AuthService } from "../security/auth-service";
 import type { Request } from "express";
 import { RoomService } from "./room-service";
+import { VoiceService } from "./voice-service";
 
 const origins = () =>
   (process.env.WEB_ORIGINS || "http://localhost:3001,http://127.0.0.1:3001").split(",");
@@ -33,6 +34,7 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   constructor(
     @Inject(RoomService) private readonly rooms: RoomService,
     @Inject(AuthService) private readonly accounts: AuthService,
+    @Inject(VoiceService) private readonly voice: VoiceService,
   ) {}
   afterInit(server: Server) {
     server.use(async (socket, next) => {
@@ -57,6 +59,7 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
   }
   async handleConnection(socket: Socket) {
     const expiry = setInterval(() => {
+      this.voice.expire(this.server, socket);
       void this.accounts.identity(socket.request as Request).catch(() => socket.disconnect(true));
     }, 30000);
     socket.once("disconnect", () => clearInterval(expiry));
@@ -69,7 +72,49 @@ export class RoomGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     }
   }
   handleDisconnect(socket: Socket) {
+    this.voice.leave(this.server, socket);
     if (socket.data.roomId) this.presence(socket.data.roomId);
+  }
+  private async voiceAction(socket: Socket, action: (userId: string) => unknown) {
+    const now = Date.now();
+    if (!socket.data.voiceUntil || socket.data.voiceUntil < now) {
+      socket.data.voiceUntil = now + 10000;
+      socket.data.voiceCount = 0;
+    }
+    if (++socket.data.voiceCount > 120)
+      return { ok: false, error: "Muitas ações de voz. Aguarde alguns segundos." };
+    try {
+      const user = await this.accounts.identity(socket.request as Request);
+      if (!socket.connected) throw new Error("Reconecte para continuar.");
+      return await action(user.id);
+    } catch (e) {
+      return {
+        ok: false,
+        error:
+          e instanceof Error && e.name !== "ZodError"
+            ? e.message.slice(0, 180)
+            : "Solicitação de voz inválida.",
+      };
+    }
+  }
+  @SubscribeMessage("voice.join")
+  async voiceJoin(@ConnectedSocket() socket: Socket, @MessageBody() channel: unknown) {
+    return this.voiceAction(socket, async (userId) => {
+      await this.accounts.limit("voice-joins:" + userId, 20, 60000);
+      return this.voice.join(this.server, socket, channel, userId);
+    });
+  }
+  @SubscribeMessage("voice.leave")
+  voiceLeave(@ConnectedSocket() socket: Socket) {
+    return this.voice.leave(this.server, socket);
+  }
+  @SubscribeMessage("voice.state")
+  voiceState(@ConnectedSocket() socket: Socket, @MessageBody() input: unknown) {
+    return this.voiceAction(socket, () => this.voice.state(this.server, socket, input));
+  }
+  @SubscribeMessage("voice.signal")
+  voiceSignal(@ConnectedSocket() socket: Socket, @MessageBody() input: unknown) {
+    return this.voiceAction(socket, () => this.voice.signal(this.server, socket, input));
   }
   private presence(roomId: string) {
     const clients = [...(this.server.sockets.adapter.rooms.get(roomId) || [])].map((id) => ({

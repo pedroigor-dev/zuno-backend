@@ -10,6 +10,7 @@ import { RoomStore } from "./rooms/room-store";
 import { RoomService } from "./rooms/room-service";
 import { RoomController } from "./rooms/room-controller";
 import { RoomGateway } from "./rooms/room-gateway";
+import { VoiceService } from "./rooms/voice-service";
 import { ExecutionController } from "./rooms/execution-controller";
 @Controller()
 class HealthController {
@@ -19,7 +20,7 @@ class HealthController {
 }
 @Module({
   controllers: [HealthController, RoomController, ExecutionController, AuthController],
-  providers: [RoomStore, RoomService, RoomGateway, AuthService, SecurityStore],
+  providers: [RoomStore, RoomService, RoomGateway, VoiceService, AuthService, SecurityStore],
 })
 class AppModule {}
 export async function createApp() {
