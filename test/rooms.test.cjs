@@ -1,0 +1,220 @@
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { io } = require("socket.io-client");
+const temp = mkdtempSync(join(tmpdir(), "zuno-api-test-"));
+// TEST_DATABASE_URL is opt-in so integration tests never use the application's database by accident.
+if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+else delete process.env.DATABASE_URL;
+process.env.SQLITE_PATH = join(temp, "test.sqlite");
+const { createApp } = require("../dist/main");
+let app, base;
+const sockets = [];
+before(async () => {
+  app = await createApp();
+  await app.listen(0, "127.0.0.1");
+  base = await app.getUrl();
+});
+after(async () => {
+  sockets.forEach((s) => s.disconnect());
+  await app.close();
+  rmSync(temp, { recursive: true, force: true });
+});
+async function create() {
+  const res = await fetch(base + "/rooms", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "Teste de colaboração", challengeId: "two-sum" }),
+  });
+  assert.equal(res.status, 201);
+  return res.json();
+}
+async function connect(roomId, token, name = "Teste") {
+  return new Promise((resolve, reject) => {
+    const socket = io(base, {
+      auth: { roomId, token, name },
+      transports: ["websocket"],
+      reconnection: false,
+    });
+    sockets.push(socket);
+    const timer = setTimeout(() => reject(new Error("Connection timeout")), 5000);
+    socket.once("room.snapshot", (snapshot) => {
+      clearTimeout(timer);
+      resolve({ socket, snapshot });
+    });
+    socket.once("connect_error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+  });
+}
+async function send(socket, operation) {
+  return new Promise((resolve, reject) =>
+    socket
+      .timeout(5000)
+      .emit("room.operation", operation, (e, result) => (e ? reject(e) : resolve(result))),
+  );
+}
+test("HTTP creation validates input and protects rooms with their invite token", async () => {
+  const invalid = await fetch(base + "/rooms", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "x", challengeId: "fake" }),
+  });
+  assert.equal(invalid.status, 400);
+  const { room, token } = await create();
+  assert.equal((await fetch(base + "/rooms/" + room.id)).status, 401);
+  assert.equal(
+    (
+      await fetch(base + "/rooms/" + room.id, {
+        headers: { Authorization: "Bearer " + "0".repeat(64) },
+      })
+    ).status,
+    401,
+  );
+  const saved = await (
+    await fetch(base + "/rooms/" + room.id, { headers: { Authorization: "Bearer " + token } })
+  ).json();
+  assert.equal(saved.title, room.title);
+  assert.equal(saved.tokenHash, undefined);
+  await assert.rejects(connect(room.id, "0".repeat(64)), /Convite inválido/);
+});
+test("two independent clients receive changes, deduplicate operations and reject stale code", async () => {
+  const { room, token } = await create();
+  const a = await connect(room.id, token, "Ana");
+  const b = await connect(room.id, token, "Beto");
+  const op = { id: randomUUID(), type: "chat.send", text: "Uma ideia compartilhada" };
+  const received = new Promise((resolve) => b.socket.once("room.snapshot", resolve));
+  const first = await send(a.socket, op);
+  assert.equal(first.ok, true);
+  assert.equal((await received).state.messages[0].author, "Ana");
+  const repeated = await send(a.socket, op);
+  assert.equal(repeated.room.state.messages.length, 1);
+  assert.equal(repeated.room.revision, first.room.revision);
+  const updates = await Promise.all([
+    send(a.socket, {
+      id: randomUUID(),
+      type: "code.save",
+      code: "const a = 1;",
+      language: "typescript",
+      baseVersion: 0,
+    }),
+    send(b.socket, {
+      id: randomUUID(),
+      type: "code.save",
+      code: "const b = 2;",
+      language: "typescript",
+      baseVersion: 0,
+    }),
+  ]);
+  assert.equal(updates.filter((r) => r.ok).length, 1);
+  assert.equal(updates.filter((r) => r.conflict).length, 1);
+  const forbidden = await send(a.socket, {
+    id: randomUUID(),
+    type: "code.save",
+    code: "x".repeat(40001),
+    language: "typescript",
+    baseVersion: 1,
+  });
+  assert.equal(forbidden.ok, false);
+  a.socket.disconnect();
+  b.socket.disconnect();
+});
+test("independent board additions survive concurrent writes; stale deletes do not remove edits", async () => {
+  const { room, token } = await create();
+  const a = await connect(room.id, token, "Ana");
+  const b = await connect(room.id, token, "Beto");
+  const element = () => ({
+    id: randomUUID(),
+    kind: "rectangle",
+    x: 10,
+    y: 10,
+    width: 200,
+    height: 100,
+    color: "#c4a7ff",
+    text: "",
+    points: [],
+    version: 0,
+  });
+  const one = element(),
+    two = element();
+  const added = await Promise.all([
+    send(a.socket, { id: randomUUID(), type: "board.put", element: one, baseVersion: -1 }),
+    send(b.socket, { id: randomUUID(), type: "board.put", element: two, baseVersion: -1 }),
+  ]);
+  assert.ok(added.every((r) => r.ok));
+  const edited = await send(a.socket, {
+    id: randomUUID(),
+    type: "board.put",
+    element: { ...one, x: 50 },
+    baseVersion: 0,
+  });
+  assert.equal(edited.room.state.board.length, 2);
+  const stale = await send(b.socket, {
+    id: randomUUID(),
+    type: "board.delete",
+    elementId: one.id,
+    baseVersion: 0,
+  });
+  assert.equal(stale.conflict, true);
+  const reconnect = await connect(room.id, token, "Leitor");
+  assert.equal(reconnect.snapshot.state.board.length, 2);
+  assert.equal(reconnect.snapshot.state.board.find((e) => e.id === one.id).x, 50);
+  a.socket.disconnect();
+  b.socket.disconnect();
+  reconnect.socket.disconnect();
+});
+test("notes, checklist and chat stay isolated across rooms", async () => {
+  const first = await create(),
+    second = await create();
+  const a = await connect(first.room.id, first.token);
+  const notes = await send(a.socket, {
+    id: randomUUID(),
+    type: "notes.save",
+    notes: "Usar mapa para busca O(1).",
+    baseVersion: 0,
+  });
+  assert.equal(notes.ok, true);
+  const checked = await send(a.socket, {
+    id: randomUUID(),
+    type: "goal.set",
+    index: 1,
+    checked: true,
+  });
+  assert.equal(checked.room.state.goals[1], true);
+  const stale = await send(a.socket, {
+    id: randomUUID(),
+    type: "notes.save",
+    notes: "sobrescrever",
+    baseVersion: 0,
+  });
+  assert.equal(stale.conflict, true);
+  const other = await connect(second.room.id, second.token);
+  assert.equal(other.snapshot.state.notes, "");
+  assert.deepEqual(other.snapshot.state.goals, [false, false, false, false]);
+  a.socket.disconnect();
+  other.socket.disconnect();
+});
+
+test("saved decisions survive closing and reopening the API", async () => {
+  const { room, token } = await create();
+  const client = await connect(room.id, token);
+  await send(client.socket, {
+    id: randomUUID(),
+    type: "notes.save",
+    notes: "Persistir também após reiniciar.",
+    baseVersion: 0,
+  });
+  client.socket.disconnect();
+  await app.close();
+  app = await createApp();
+  await app.listen(0, "127.0.0.1");
+  base = await app.getUrl();
+  const restored = await connect(room.id, token);
+  assert.equal(restored.snapshot.state.notes, "Persistir também após reiniciar.");
+  assert.equal(restored.snapshot.state.notesVersion, 1);
+  restored.socket.disconnect();
+});

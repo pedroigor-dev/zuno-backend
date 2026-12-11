@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy } from "@nestjs/common";
+import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -7,7 +7,7 @@ import type { Room } from "../contracts/studio";
 
 export type StoredRoom = Room & { tokenHash: string };
 @Injectable()
-export class RoomStore implements OnModuleDestroy {
+export class RoomStore implements OnModuleDestroy, OnModuleInit {
   private sqlite?: DatabaseSync;
   private pg?: Pool;
   private initialized: Promise<unknown>;
@@ -26,6 +26,9 @@ export class RoomStore implements OnModuleDestroy {
       );
       this.initialized = Promise.resolve();
     }
+  }
+  async onModuleInit() {
+    await this.initialized;
   }
   async get(id: string): Promise<StoredRoom | undefined> {
     await this.initialized;

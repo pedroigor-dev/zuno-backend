@@ -6,8 +6,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/main.js",
     "test": "npm run build && node --test test/*.test.cjs",
-    "format": "prettier --write src test *.json *.yaml *.md",
-    "format:check": "prettier --check src test *.json *.yaml *.md"
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
@@ -20,6 +20,9 @@
     "rxjs": "^7.8.2",
     "socket.io": "^4.8.1",
     "zod": "^4.6.7"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@types/pg": "^8.15.0",
