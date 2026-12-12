@@ -106,10 +106,10 @@ test(
       })
         .png()
         .toBuffer();
-      const upload = async (body) => {
+      const upload = async (body, cookie = alice) => {
         const r = await fetch(base + "/profile/avatar", {
           method: "POST",
-          headers: { Cookie: alice, Origin: origin, "Content-Type": "application/octet-stream" },
+          headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/octet-stream" },
           body,
         });
         assert.equal(r.status, 201);
@@ -128,6 +128,24 @@ test(
       assert.deepEqual((await visible).lounge[0].avatar, first);
       const bj = await send(b, "voice.join", "lounge");
       assert.equal(bj.self.avatar, null, "handshake avatar cannot override authenticated profile");
+      const reverse = event(a, "voice.members", (p) =>
+        p.members.some((m) => m.id === b.id && m.avatar),
+      );
+      const bobPhoto = await upload(png, bob);
+      assert.deepEqual((await reverse).members.find((m) => m.id === b.id).avatar, bobPhoto);
+      const renamedVoice = event(b, "voice.members", (p) =>
+        p.members.some((m) => m.id === a.id && m.name === "Alice novo nick"),
+      );
+      const renamedRoom = event(b, "room.presence", (p) =>
+        p.some((m) => m.id === a.id && m.name === "Alice novo nick"),
+      );
+      assert.equal((await send(a, "room.rename", "Alice novo nick")).ok, true);
+      const renamed = (await renamedVoice).members.find((m) => m.id === a.id);
+      assert.equal(renamed.session, aj.self.session, "renaming never restarts the call");
+      assert.deepEqual(renamed.avatar, first);
+      await renamedRoom;
+      for (const invalid of ["x", " ", "x".repeat(33), { name: "spoofed", userId: "other" }])
+        assert.equal((await send(a, "room.rename", invalid)).ok, false);
       const animated = event(b, "voice.members", (p) =>
         p.members.some((m) => m.id === a.id && m.avatar?.animated),
       );
@@ -143,6 +161,11 @@ test(
       const media = await fetch(base + "/media/avatars/" + next.animated);
       assert.equal(media.status, 200);
       assert.equal((await sharp(Buffer.from(await media.arrayBuffer())).metadata()).pages, 2);
+      const reverseGif = event(a, "voice.members", (p) =>
+        p.members.some((m) => m.id === b.id && m.avatar?.animated),
+      );
+      const bobGif = await upload(gif, bob);
+      assert.deepEqual((await reverseGif).members.find((m) => m.id === b.id).avatar, bobGif);
       const removed = event(b, "voice.members", (p) =>
         p.members.some((m) => m.id === a.id && m.avatar === null),
       );

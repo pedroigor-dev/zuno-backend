@@ -157,6 +157,22 @@ export class RoomGateway
     }));
     this.server.to(roomId).emit("room.presence", clients);
   }
+  @SubscribeMessage("room.rename")
+  async rename(@ConnectedSocket() socket: Socket, @MessageBody() input: unknown) {
+    try {
+      if (typeof input !== "string" || input.trim().length < 2 || input.length > 32)
+        return { ok: false, error: "Use um nome entre 2 e 32 caracteres." };
+      const user = await this.accounts.identity(socket.request as Request);
+      await this.accounts.limit("room-rename:" + user.id, 20, 60000);
+      if (!socket.connected) throw new Error();
+      socket.data.name = input.trim();
+      this.voice.rename(this.server, socket, socket.data.name);
+      this.presence(socket.data.roomId);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Não foi possível atualizar o nome. Aguarde e tente novamente." };
+    }
+  }
   @SubscribeMessage("room.operation")
   async operation(@ConnectedSocket() socket: Socket, @MessageBody() input: unknown) {
     if (Date.now() > socket.data.until) {

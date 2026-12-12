@@ -95,6 +95,13 @@ export class VoiceService {
     this.revision++;
     this.broadcast(server, member.roomId, member.channel);
   }
+  rename(server: Server, socket: Socket, name: string) {
+    const member = this.members.get(socket.id);
+    if (!member) return;
+    member.name = name;
+    this.revision++;
+    this.broadcast(server, member.roomId, member.channel);
+  }
   private broadcast(server: Server, roomId: string, channel: VoiceChannel) {
     server.to(roomId).emit("voice.channels", this.channels(roomId));
     const roster = this.roster(roomId, channel);
