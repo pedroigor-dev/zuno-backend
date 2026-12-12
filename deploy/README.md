@@ -45,3 +45,11 @@ Containers run without network, root privileges, capabilities, host mounts or in
 Local tests cover sessions/expiry/revocation, CSRF, OAuth state/PKCE, durable concurrent quotas, room isolation, task conflicts and Docker execution (timeout, output flood, no network/socket/secrets and cleanup). GitHub OAuth credentials and a remote gVisor host are not part of the local automated test environment. Complete the real GitHub login on the deployed domain, check Secure cookie behavior, execute the isolation test suite against the dedicated worker, test a restart, confirm firewall restrictions and set usage/host alerts before opening the beta.
 
 References: [GitHub OAuth authorization](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps), [gVisor documentation](https://gvisor.dev/docs/).
+
+## Google and GitHub sign-in
+
+For local development, set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in the API's ignored .env. Register http://localhost:3002/auth/google/callback and http://localhost:3002/auth/github/callback with their respective web clients. Open http://localhost:3001/login. Never commit provider credentials.
+
+For a public deployment, use separate production credentials and register the API's HTTPS callback URLs. Set GOOGLE_CALLBACK_URL to the full /auth/google/callback URL alongside the Google client ID and secret. GitHub remains required in public mode. The preview compose file derives both callbacks from PUBLIC_WEB_URL.
+
+Google requests openid and profile. Accounts are keyed by provider and subject. Switching identity providers creates distinct accounts even for the same person. Guest access at /visitante is browser-only and has no room or execution privileges.

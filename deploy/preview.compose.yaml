@@ -54,6 +54,9 @@ services:
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-}
       WEB_ORIGINS: ${PUBLIC_WEB_URL:-}
       GITHUB_CALLBACK_URL: ${PUBLIC_WEB_URL:-}/auth/github/callback
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${PUBLIC_WEB_URL:-}/auth/google/callback
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       DATABASE_URL: postgresql://preview:${PREVIEW_DB_PASSWORD:-}@postgres:5432/preview

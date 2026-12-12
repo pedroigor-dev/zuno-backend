@@ -4,10 +4,14 @@ export function validateDeployment() {
     throw new Error("ZUNO_DEPLOYMENT must be local or public.");
   if (process.env.NODE_ENV === "production" && !mode)
     throw new Error("Set ZUNO_DEPLOYMENT explicitly.");
+  const google = !!(process.env.GOOGLE_CLIENT_ID || process.env.GOOGLE_CLIENT_SECRET);
+  if (google && !(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET))
+    throw new Error("Incomplete Google OAuth configuration.");
   if (mode !== "public") return;
   if (process.env.ENABLE_DEV_AUTH === "true")
     throw new Error("Development authentication is forbidden in public mode.");
   for (const name of [
+    ...(google ? ["GOOGLE_CALLBACK_URL"] : []),
     "DATABASE_URL",
     "GITHUB_CLIENT_ID",
     "GITHUB_CLIENT_SECRET",
@@ -18,6 +22,7 @@ export function validateDeployment() {
     if (!process.env[name]) throw new Error(`Missing ${name}.`);
   }
   for (const value of [
+    ...(google ? [process.env.GOOGLE_CALLBACK_URL!] : []),
     process.env.PUBLIC_WEB_URL!,
     process.env.GITHUB_CALLBACK_URL!,
     ...process.env.WEB_ORIGINS!.split(","),

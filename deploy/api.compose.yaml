@@ -10,6 +10,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Configure a production PostgreSQL database}
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:?Configure the HTTPS frontend origin}
       WEB_ORIGINS: ${PUBLIC_WEB_URL:?Configure the HTTPS frontend origin}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?Register a GitHub OAuth App}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?Configure the OAuth secret}
       GITHUB_CALLBACK_URL: ${GITHUB_CALLBACK_URL:?Configure the HTTPS API callback}

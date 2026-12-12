@@ -1,4 +1,5 @@
 import { Controller, Get, Post, Query, Req, Res, Inject, HttpException } from "@nestjs/common";
+import { OAuth2Client } from "google-auth-library";
 import type { Request, Response } from "express";
 import { randomBytes, createHash } from "node:crypto";
 import {
@@ -11,14 +12,26 @@ import {
   webOrigin,
 } from "./auth-service";
 
-type OAuthState = { verifier: string; returnTo: string };
+type Provider = "github" | "google";
+const googleCallback = () =>
+  process.env.GOOGLE_CALLBACK_URL || "http://localhost:3002/auth/google/callback";
+const enabled = (provider: Provider) =>
+  provider === "google"
+    ? !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)
+    : !!(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
+type OAuthState = { provider: Provider; nonce: string; verifier: string; returnTo: string };
+const googleClient = new OAuth2Client();
 const devEnabled = () => !publicMode() && process.env.ENABLE_DEV_AUTH === "true";
 @Controller("auth")
 export class AuthController {
   constructor(@Inject(AuthService) private readonly auth: AuthService) {}
   @Get("me") async me(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     res.setHeader("Cache-Control", "no-store");
-    const options = { github: !!process.env.GITHUB_CLIENT_ID, development: devEnabled() };
+    const options = {
+      google: enabled("google"),
+      github: enabled("github"),
+      development: devEnabled(),
+    };
     try {
       const user = await this.auth.identity(req);
       return { user, options, quota: await this.auth.usage(user) };
@@ -58,16 +71,35 @@ export class AuthController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    if (!process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET)
-      throw new HttpException("Login GitHub ainda não configurado.", 503);
+    return this.begin("github", returnTo, req, res);
+  }
+  @Get("google") google(
+    @Query("returnTo") returnTo: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    return this.begin("google", returnTo, req, res);
+  }
+  private async begin(provider: Provider, returnTo: string, req: Request, res: Response) {
+    if (!enabled(provider)) throw new HttpException("Login ainda não configurado.", 503);
     await this.auth.limit("oauth:" + digest(req.ip || "local"), 20, 3600000);
-    const target = new URL(returnTo || "/?studio=open", webOrigin());
+    let target: URL;
+    try {
+      target = new URL(returnTo || "/", webOrigin());
+    } catch {
+      throw new HttpException("Destino inválido.", 400);
+    }
     if (target.origin !== new URL(webOrigin()).origin)
       throw new HttpException("Destino inválido.", 400);
-    const state = randomBytes(32).toString("hex"),
+    const nonce = randomBytes(32).toString("hex"),
+      state = randomBytes(32).toString("hex"),
       verifier = randomBytes(32).toString("base64url");
     await this.auth.store.transact((tx) =>
-      tx.put("oauth:" + digest(state), { verifier, returnTo: target.href }, Date.now() + 600000),
+      tx.put(
+        "oauth:" + digest(state),
+        { provider, nonce, verifier, returnTo: target.href },
+        Date.now() + 600000,
+      ),
     );
     res.cookie("zuno_oauth", state, {
       httpOnly: true,
@@ -77,12 +109,22 @@ export class AuthController {
       maxAge: 600000,
     });
     const params = new URLSearchParams({
-      client_id: process.env.GITHUB_CLIENT_ID,
-      redirect_uri: process.env.GITHUB_CALLBACK_URL || "http://localhost:3002/auth/github/callback",
+      client_id:
+        provider === "google" ? process.env.GOOGLE_CLIENT_ID! : process.env.GITHUB_CLIENT_ID!,
+      redirect_uri:
+        provider === "google"
+          ? googleCallback()
+          : process.env.GITHUB_CALLBACK_URL || "http://localhost:3002/auth/github/callback",
       state,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
     });
+    if (provider === "google") {
+      params.set("response_type", "code");
+      params.set("scope", "openid profile");
+      params.set("nonce", nonce);
+      return res.redirect("https://accounts.google.com/o/oauth2/v2/auth?" + params);
+    }
     // No repository or email scope: only public GitHub identity is requested.
     res.redirect("https://github.com/login/oauth/authorize?" + params);
   }
@@ -92,11 +134,22 @@ export class AuthController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
+    const pending = await this.consume("github", code, state, req, res);
+    return this.githubSession(code, pending, res, req);
+  }
+  private async consume(
+    provider: Provider,
+    code: string,
+    state: string,
+    req: Request,
+    res: Response,
+  ) {
     res.setHeader("Cache-Control", "no-store");
     if (
       !state ||
       state !== cookie(req, "zuno_oauth") ||
       !/^[a-f0-9]{64}$/.test(state) ||
+      typeof code !== "string" ||
       !code ||
       code.length > 512
     )
@@ -112,7 +165,56 @@ export class AuthController {
       sameSite: "lax",
       httpOnly: true,
     });
-    if (!pending) throw new HttpException("Login já utilizado ou expirado.", 400);
+    if (!pending || pending.provider !== provider)
+      throw new HttpException("Login já utilizado ou expirado.", 400);
+    return pending;
+  }
+  @Get("google/callback") async googleSession(
+    @Query("code") code: string,
+    @Query("state") state: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    if (!enabled("google")) throw new HttpException("Google indisponível.", 503);
+    const pending = await this.consume("google", code, state, req, res);
+    const clientId = process.env.GOOGLE_CLIENT_ID!;
+    let identity;
+    try {
+      const result = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        signal: AbortSignal.timeout(10000),
+        body: new URLSearchParams({
+          code,
+          code_verifier: pending.verifier,
+          client_id: clientId,
+          client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+          redirect_uri: googleCallback(),
+          grant_type: "authorization_code",
+        }),
+      });
+      if (!result.ok) throw new Error();
+      const { id_token } = (await result.json()) as { id_token?: string };
+      if (!id_token) throw new Error();
+      const ticket = await googleClient.verifyIdToken({ idToken: id_token, audience: clientId });
+      const profile = ticket.getPayload();
+      if (
+        !profile?.sub ||
+        profile.nonce !== pending.nonce ||
+        profile.aud !== clientId ||
+        (profile.azp && profile.azp !== clientId)
+      )
+        throw new Error();
+      identity = {
+        id: "google:" + profile.sub,
+        name: profile.name?.trim().slice(0, 32) || "Usuário Google",
+      };
+    } catch {
+      throw new HttpException("Não foi possível confirmar sua conta Google. Tente novamente.", 401);
+    }
+    await this.auth.issue(req, res, identity);
+    res.redirect(pending.returnTo);
+  }
+  private async githubSession(code: string, pending: OAuthState, res: Response, req: Request) {
     const tokenResponse = await fetch("https://github.com/login/oauth/access_token", {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
