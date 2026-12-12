@@ -9,7 +9,7 @@
     Permissions-Policy "microphone=(self), camera=(), geolocation=()"
     X-Frame-Options DENY
   }
-  @api path /auth/* /rooms /rooms/* /socket.io/* /health /profile/* /media/avatars/*
+  @api path /auth/* /rooms /rooms/* /socket.io/* /health /profile/* /media/avatars/* /communities /communities/*
   handle @api {
     reverse_proxy api:3002
   }

@@ -2,6 +2,14 @@
 
 Backend do [Zuno](https://github.com/pedroigor-dev/zuno): salas colaborativas com quadro, código, decisões, tarefas Kanban e conversa. **NestJS + TypeScript + Socket.IO + PostgreSQL**, em um repositório independente do frontend.
 
+## Comunidades compartilhadas
+
+`/communities` exige sessão autenticada. Comunidades privadas têm participação por convite (7 dias/100 usos), canais de texto, histórico paginado, respostas, reações e edição/exclusão pelo autor. O criador gerencia canais e convites. Cada comunidade aponta para uma bancada persistente do Studio. Limites iniciais: 20 comunidades criadas por conta, 50 participações, 100 membros e 50 canais por comunidade; mensagens de até 4.000 caracteres.
+
+O namespace Socket.IO `/communities` notifica somente as contas participantes; o cliente relê os dados pela API autorizada. Tabelas normalizadas e índices são criados de forma aditiva no SQLite/PostgreSQL. Fotos permanecem no armazenamento de mídia, fora das tabelas de mensagens. Notificação em memória pressupõe uma instância da API; múltiplas réplicas precisam de pubsub/adapter e revisão dos bloqueios transacionais.
+
+`test/communities.test.cjs` verifica duas contas, um terceiro sem acesso, identidade do autor, idempotência, eventos, paginação e persistência após reinício. Não há migração automática das conversas locais do navegador para comunidades compartilhadas.
+
 ## Começar com Docker
 
 Copie `.env.example` para `.env` e adicione `RUNNER_SECRET` com pelo menos 32 caracteres aleatórios. Não versione esse segredo. Veja os limites e a preparação do [executor](runner/README.md).

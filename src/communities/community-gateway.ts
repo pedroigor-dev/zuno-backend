@@ -1,0 +1,35 @@
+import { Inject, type OnModuleDestroy } from "@nestjs/common";
+import { WebSocketGateway, WebSocketServer, type OnGatewayInit } from "@nestjs/websockets";
+import type { Namespace } from "socket.io";
+import type { Request } from "express";
+import { AuthService, checkOrigin } from "../security/auth-service";
+import { CommunityService } from "./community-service";
+@WebSocketGateway({ namespace: "/communities" })
+export class CommunityGateway implements OnGatewayInit, OnModuleDestroy {
+  @WebSocketServer() server!: Namespace;
+  constructor(
+    @Inject(AuthService) private auth: AuthService,
+    @Inject(CommunityService) private service: CommunityService,
+  ) {}
+  private changed = (users: string[], event: unknown) => {
+    for (const id of users) this.server.to(`account:${id}`).emit("community.changed", event);
+  };
+  afterInit(server: Namespace) {
+    server.use(async (socket, next) => {
+      try {
+        checkOrigin(socket.request as Request);
+        const user = await this.auth.identity(socket.request as Request);
+        await this.auth.limit(`community-connect:${user.id}`, 60, 60000);
+        socket.data.userId = user.id;
+        await socket.join(`account:${user.id}`);
+        next();
+      } catch {
+        next(new Error("Entre na sua conta para sincronizar comunidades."));
+      }
+    });
+    this.service.events.on("changed", this.changed);
+  }
+  onModuleDestroy() {
+    this.service.events.off("changed", this.changed);
+  }
+}

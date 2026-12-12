@@ -1,4 +1,8 @@
 import "reflect-metadata";
+import { CommunityController } from "./communities/community-controller";
+import { CommunityStore } from "./communities/community-store";
+import { CommunityService } from "./communities/community-service";
+import { CommunityGateway } from "./communities/community-gateway";
 import { AuthService } from "./security/auth-service";
 import { AuthController } from "./security/auth-controller";
 import { SecurityStore } from "./security/security-store";
@@ -24,6 +28,7 @@ class HealthController {
 }
 @Module({
   controllers: [
+    CommunityController,
     HealthController,
     RoomController,
     ExecutionController,
@@ -31,9 +36,12 @@ class HealthController {
     AvatarController,
   ],
   providers: [
+    CommunityStore,
+    CommunityService,
     RoomStore,
     RoomService,
     RoomGateway,
+    CommunityGateway,
     VoiceService,
     AuthService,
     SecurityStore,
