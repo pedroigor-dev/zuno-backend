@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { CommunityManagement } from "./communities/community-management";
 import { CommunityController } from "./communities/community-controller";
 import { CommunityStore } from "./communities/community-store";
 import { CommunityService } from "./communities/community-service";
@@ -12,7 +13,7 @@ import { NestFactory } from "@nestjs/core";
 import { json, raw, type Request, type Response, type NextFunction } from "express";
 import { AvatarController } from "./media/avatar-controller";
 import { ProfileService } from "./media/profile-service";
-import { AvatarStorage } from "./media/avatar-storage";
+import { AvatarStorage, CommunityMediaStorage } from "./media/avatar-storage";
 import { checkOrigin } from "./security/auth-service";
 import { RoomStore } from "./rooms/room-store";
 import { RoomService } from "./rooms/room-service";
@@ -37,6 +38,8 @@ class HealthController {
   ],
   providers: [
     CommunityStore,
+    CommunityManagement,
+    CommunityMediaStorage,
     CommunityService,
     RoomStore,
     RoomService,
@@ -67,6 +70,22 @@ export async function createApp() {
         const auth = app.get(AuthService);
         const user = await auth.identity(req);
         await auth.limit(`avatar-upload:${user.id}`, 10, 3600000);
+        next();
+      } catch (e: any) {
+        res.status(e.getStatus?.() || 500).json({ message: e.message || "Upload indisponível." });
+      }
+    },
+    raw({ type: "application/octet-stream", limit: "5mb" }),
+  );
+  app.use(
+    /^\/communities\/[^/]+\/upload\/[^/]+$/,
+    async (req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== "POST") return next();
+      try {
+        checkOrigin(req);
+        const auth = app.get(AuthService);
+        const u = await auth.identity(req);
+        await auth.limit(`community-body:${u.id}`, 30, 3600000);
         next();
       } catch (e: any) {
         res.status(e.getStatus?.() || 500).json({ message: e.message || "Upload indisponível." });

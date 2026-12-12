@@ -42,6 +42,19 @@ export class RoomService {
     const { tokenHash: _, ...room } = found;
     return room;
   }
+  /** Internal community operation; caller has already checked management permission. */
+  async rename(id: string, token: string, title: string) {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const room = await this.read(id, token);
+      if (room.title === title) return;
+      const expected = room.revision;
+      room.title = title.slice(0, 70);
+      room.revision++;
+      room.updatedAt = new Date().toISOString();
+      if (await this.store.compareAndSwap(room, expected)) return;
+    }
+    throw new BadRequestException("A sala está ocupada. Tente salvar o nome novamente.");
+  }
   async apply(id: string, token: string, input: unknown, author: string): Promise<OperationResult> {
     const parsed = operationSchema.safeParse(input);
     if (!parsed.success)

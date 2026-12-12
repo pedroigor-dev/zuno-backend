@@ -21,6 +21,13 @@ export class CommunityStore implements OnModuleInit, OnModuleDestroy {
       CREATE TABLE IF NOT EXISTS community_messages (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, content TEXT NOT NULL, reply TEXT NOT NULL, created_at TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS community_history ON community_messages(channel_id,created_at,id);
       CREATE TABLE IF NOT EXISTS community_reactions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY(message_id,user_id,emoji));
+      CREATE TABLE IF NOT EXISTS community_settings (community_id TEXT PRIMARY KEY, icon TEXT NOT NULL DEFAULT '', banner TEXT NOT NULL DEFAULT '');
+      CREATE TABLE IF NOT EXISTS community_roles (id TEXT PRIMARY KEY, community_id TEXT NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL, permissions TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS community_roles_scope ON community_roles(community_id);
+      CREATE TABLE IF NOT EXISTS community_member_roles (role_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY(role_id,user_id));
+      CREATE TABLE IF NOT EXISTS community_assets (id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, still TEXT NOT NULL, animated TEXT NOT NULL, bytes INTEGER NOT NULL, created BIGINT NOT NULL);
+      CREATE INDEX IF NOT EXISTS community_assets_scope ON community_assets(community_id,kind);
+      CREATE TABLE IF NOT EXISTS community_message_assets (message_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS community_invites (hash TEXT PRIMARY KEY, community_id TEXT NOT NULL, expires BIGINT NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
     `;
     if (process.env.DATABASE_URL) {

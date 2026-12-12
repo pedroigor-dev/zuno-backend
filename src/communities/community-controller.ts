@@ -1,3 +1,4 @@
+import { CommunityManagement } from "./community-management";
 import {
   Body,
   Controller,
@@ -9,8 +10,9 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from "@nestjs/common";
-import type { Request } from "express";
+import type { Response, Request } from "express";
 import { AuthService, checkOrigin } from "../security/auth-service";
 import { CommunityService } from "./community-service";
 
@@ -19,6 +21,7 @@ export class CommunityController {
   constructor(
     @Inject(AuthService) private auth: AuthService,
     @Inject(CommunityService) private service: CommunityService,
+    @Inject(CommunityManagement) private management: CommunityManagement,
   ) {}
   private async user(req: Request, write = false, category = "write", max = 60, window = 60000) {
     const user = await this.auth.identity(req);
@@ -27,6 +30,110 @@ export class CommunityController {
       await this.auth.limit(`communities:${category}:${user.id}`, max, window);
     }
     return user;
+  }
+  private async changed(id: string, work: Promise<unknown>) {
+    const result = await work;
+    await this.service.notify(id);
+    return result;
+  }
+  @Patch(":id/settings") async settings(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    return this.changed(id, this.management.settings(await this.user(req, true), id, body));
+  }
+  @Post(":id/roles") async role(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    return this.changed(id, this.management.role(await this.user(req, true), id, undefined, body));
+  }
+  @Patch(":id/roles/:role") async editRole(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("role") role: string,
+    @Body() body: unknown,
+  ) {
+    return this.changed(id, this.management.role(await this.user(req, true), id, role, body));
+  }
+  @Delete(":id/roles/:role") async removeRole(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("role") role: string,
+  ) {
+    return this.changed(id, this.management.removeRole(await this.user(req, true), id, role));
+  }
+  @Patch(":id/members/:member/roles") async assign(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("member") member: string,
+    @Body() body: unknown,
+  ) {
+    return this.changed(id, this.management.assign(await this.user(req, true), id, member, body));
+  }
+  @Patch(":id/channels/:channel") async editChannel(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("channel") channel: string,
+    @Body() body: unknown,
+  ) {
+    return this.changed(id, this.management.channel(await this.user(req, true), id, channel, body));
+  }
+  @Delete(":id/channels/:channel") async removeChannel(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("channel") channel: string,
+  ) {
+    return this.changed(
+      id,
+      this.management.channel(await this.user(req, true), id, channel, null, true),
+    );
+  }
+  @Get(":id/invites") async invites(@Req() req: Request, @Param("id") id: string) {
+    return this.management.invites(await this.user(req), id);
+  }
+  @Delete(":id/invites") async revoke(@Req() req: Request, @Param("id") id: string) {
+    return this.management.invites(await this.user(req, true), id, true);
+  }
+  @Post(":id/upload/:kind") async upload(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("kind") kind: string,
+    @Query("name") name: string,
+  ) {
+    return this.changed(
+      id,
+      this.management.upload(
+        await this.user(req, true, "upload", 30, 3600000),
+        id,
+        kind,
+        name || "imagem",
+        req.body,
+      ),
+    );
+  }
+  @Get("media/:asset") async media(
+    @Req() req: Request,
+    @Param("asset") asset: string,
+    @Query("animated") animated: string,
+    @Res() res: Response,
+  ) {
+    const data = await this.management.media(await this.user(req), asset, animated === "1");
+    res.setHeader("Cache-Control", "private,no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.type("image/webp").send(data);
+  }
+  @Get(":id/assets") async assets(@Req() req: Request, @Param("id") id: string) {
+    return this.management.assets(await this.user(req), id);
+  }
+  @Delete(":id/assets/:asset") async removeAsset(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("asset") asset: string,
+  ) {
+    return this.changed(id, this.management.removeMedia(await this.user(req, true), id, asset));
   }
   @Get() async list(@Req() req: Request) {
     return this.service.list(await this.user(req));

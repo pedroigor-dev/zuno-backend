@@ -1,3 +1,5 @@
+import { CommunityManagement, assetView } from "./community-management";
+import { access } from "./community-permissions";
 import { HttpException, Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -25,7 +27,8 @@ const channelSchema = z
 const messageSchema = z
   .object({
     id: z.string().uuid(),
-    content: z.string().trim().min(1).max(4000),
+    content: z.string().trim().max(4000),
+    attachmentId: z.string().uuid().optional(),
     reply: z.string().max(180).default(""),
   })
   .strict();
@@ -41,6 +44,7 @@ export class CommunityService implements OnModuleDestroy {
     @Inject(CommunityStore) private store: CommunityStore,
     @Inject(RoomService) private rooms: RoomService,
     @Inject(ProfileService) private profiles: ProfileService,
+    @Inject(CommunityManagement) private management: CommunityManagement,
   ) {
     this.unsubscribeProfile = profiles.subscribe((userId) => {
       void this.profileChanged(userId).catch(() => {});
@@ -95,6 +99,7 @@ export class CommunityService implements OnModuleDestroy {
       );
       return Promise.all(
         rows.map(async (c) => ({
+          ...(await this.management.describe(q, c.id, user, c.owner_id)),
           id: c.id,
           name: c.name,
           description: c.description,
@@ -162,7 +167,7 @@ export class CommunityService implements OnModuleDestroy {
     const token = randomBytes(24).toString("hex");
     const expiresAt = Date.now() + 7 * 86400000;
     await this.store.transact(async (q) => {
-      await this.member(q, id, user, true);
+      await access(q, id, user, "inviteMembers");
       await q("DELETE FROM community_invites WHERE expires < $1", [Date.now()]);
       await q("INSERT INTO community_invites VALUES($1,$2,$3,$4)", [
         digest(token),
@@ -206,7 +211,7 @@ export class CommunityService implements OnModuleDestroy {
     const value = parse(channelSchema, input),
       channelId = randomUUID();
     await this.store.transact(async (q) => {
-      await this.member(q, id, user, true);
+      await access(q, id, user, "manageChannels");
       const channels = await q("SELECT name FROM community_channels WHERE community_id=$1", [id]);
       if (channels.length >= 50 || channels.some((c) => c.name === value.name))
         throw new HttpException("Nome repetido ou limite de 50 canais atingido.", 409);
@@ -251,6 +256,12 @@ export class CommunityService implements OnModuleDestroy {
         rows: await Promise.all(
           rows.slice(0, 50).map(async (m) => ({
             ...m,
+            attachment: (
+              await q(
+                "SELECT a.id,a.name,a.kind,a.animated FROM community_assets a JOIN community_message_assets m ON m.asset_id=a.id WHERE m.message_id=$1",
+                [m.id],
+              )
+            )[0],
             author: names.find((n) => n.user_id === m.user_id)?.name || "Participante",
             reactions: await q(
               "SELECT user_id,emoji FROM community_reactions WHERE message_id=$1",
@@ -273,6 +284,7 @@ export class CommunityService implements OnModuleDestroy {
         profileAvatar: avatars.get(m.user_id),
         own: m.user_id === user.id,
         content: m.content,
+        attachment: m.attachment ? assetView(m.attachment) : undefined,
         reply: m.reply || undefined,
         createdAt: m.created_at,
         time: new Date(m.created_at).toISOString(),
@@ -291,6 +303,8 @@ export class CommunityService implements OnModuleDestroy {
   }
   async send(user: Identity, channelId: string, input: unknown) {
     const value = parse(messageSchema, input);
+    if (!value.content && !value.attachmentId)
+      throw new HttpException("Escreva uma mensagem ou envie uma imagem.", 400);
     const id = await this.store.transact(async (q) => {
       const channel = await this.channel(q, channelId, user);
       const existing = (await q("SELECT * FROM community_messages WHERE id=$1", [value.id]))[0];
@@ -298,6 +312,27 @@ export class CommunityService implements OnModuleDestroy {
         if (existing.user_id !== user.id || existing.channel_id !== channelId)
           throw new HttpException("Identificador já utilizado.", 409);
         return channel.community_id;
+      }
+      if (value.attachmentId) {
+        const asset = (
+          await q(
+            "SELECT id FROM community_assets WHERE id=$1 AND community_id=$2 AND user_id=$3 AND kind='attachment'",
+            [value.attachmentId, channel.community_id, user.id],
+          )
+        )[0];
+        if (!asset) throw new HttpException("Anexo inválido ou de outro participante.", 400);
+        if (
+          (
+            await q("SELECT message_id FROM community_message_assets WHERE asset_id=$1", [
+              value.attachmentId,
+            ])
+          ).length
+        )
+          throw new HttpException("Este anexo já foi enviado.", 409);
+        await q("INSERT INTO community_message_assets VALUES($1,$2)", [
+          value.id,
+          value.attachmentId,
+        ]);
       }
       await q(
         "INSERT INTO community_messages(id,channel_id,user_id,content,reply,created_at) VALUES($1,$2,$3,$4,$5,$6)",
@@ -332,14 +367,17 @@ export class CommunityService implements OnModuleDestroy {
         else
           await q("INSERT INTO community_reactions VALUES($1,$2,$3)", [messageId, user.id, emoji]);
       } else {
-        if (m.user_id !== user.id)
-          throw new HttpException("Você só pode alterar suas próprias mensagens.", 403);
+        if (m.user_id !== user.id) {
+          if (action === "delete") await access(q, channel.community_id, user, "manageMessages");
+          else throw new HttpException("Você só pode editar suas próprias mensagens.", 403);
+        }
         if (action === "edit")
           await q("UPDATE community_messages SET content=$1,edited=1 WHERE id=$2", [
             parse(z.string().trim().min(1).max(4000), input?.content),
             messageId,
           ]);
         else {
+          await q("DELETE FROM community_message_assets WHERE message_id=$1", [messageId]);
           await q("DELETE FROM community_reactions WHERE message_id=$1", [messageId]);
           await q("DELETE FROM community_messages WHERE id=$1", [messageId]);
         }

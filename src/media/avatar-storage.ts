@@ -18,8 +18,8 @@ export class AvatarStorage {
         forcePathStyle: process.env.AVATAR_S3_PATH_STYLE === "true",
       })
     : null;
-  private dir = resolve(process.env.AVATAR_STORAGE_DIR || "data/avatars");
-  private key(id: string) {
+  protected dir = resolve(process.env.AVATAR_STORAGE_DIR || "data/avatars");
+  protected key(id: string) {
     if (!/^[a-f0-9-]{36}-(still|animated)\.webp$/.test(id)) throw new Error("Invalid media key");
     return `avatars/${id}`;
   }
@@ -58,5 +58,13 @@ export class AvatarStorage {
       await unlink(resolve(this.dir, id)).catch((e) => {
         if (e.code !== "ENOENT") throw e;
       });
+  }
+}
+
+@Injectable()
+export class CommunityMediaStorage extends AvatarStorage {
+  protected dir = resolve(process.env.AVATAR_STORAGE_DIR || "data/avatars", "communities");
+  protected key(id: string) {
+    return super.key(id).replace("avatars/", "communities/");
   }
 }
