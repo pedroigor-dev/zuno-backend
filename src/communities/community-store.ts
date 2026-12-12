@@ -14,11 +14,15 @@ export class CommunityStore implements OnModuleInit, OnModuleDestroy {
   private ready: Promise<unknown>;
   constructor() {
     const ddl = `
+ CREATE TABLE IF NOT EXISTS public_guests (hash TEXT PRIMARY KEY,user_id TEXT UNIQUE NOT NULL,name TEXT NOT NULL,expires BIGINT NOT NULL);
+ CREATE TABLE IF NOT EXISTS public_channels (channel_id TEXT PRIMARY KEY,since TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS public_names (user_id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS communities (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, owner_id TEXT NOT NULL, room_id TEXT NOT NULL, room_token TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS community_members (community_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(community_id,user_id));
       CREATE INDEX IF NOT EXISTS community_members_user ON community_members(user_id);
       CREATE TABLE IF NOT EXISTS community_channels (id TEXT PRIMARY KEY, community_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, UNIQUE(community_id,name));
       CREATE TABLE IF NOT EXISTS community_messages (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, content TEXT NOT NULL, reply TEXT NOT NULL, created_at TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS public_post_author ON community_messages(user_id,created_at);
       CREATE INDEX IF NOT EXISTS community_history ON community_messages(channel_id,created_at,id);
       CREATE TABLE IF NOT EXISTS community_reactions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY(message_id,user_id,emoji));
       CREATE TABLE IF NOT EXISTS community_settings (community_id TEXT PRIMARY KEY, icon TEXT NOT NULL DEFAULT '', banner TEXT NOT NULL DEFAULT '');

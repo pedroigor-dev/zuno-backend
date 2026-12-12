@@ -1,3 +1,4 @@
+import { PublicChat } from "./communities/public-chat";
 import "reflect-metadata";
 import { CommunityRoomAccess } from "./communities/community-room-access";
 import { CommunityManagement } from "./communities/community-management";
@@ -30,6 +31,7 @@ class HealthController {
 }
 @Module({
   controllers: [
+    PublicChat,
     CommunityController,
     HealthController,
     RoomController,

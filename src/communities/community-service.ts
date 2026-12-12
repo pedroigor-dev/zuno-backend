@@ -22,6 +22,7 @@ const channelSchema = z
       .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
       .max(32),
     description: z.string().trim().max(140).default(""),
+    guests: z.boolean().default(false),
     private: z.boolean().default(false),
     allowedRoleIds: z.array(z.string().uuid()).max(20).default([]),
   })
@@ -294,7 +295,10 @@ export class CommunityService implements OnModuleDestroy {
                 [m.id],
               )
             )[0],
-            author: names.find((n) => n.user_id === m.user_id)?.name || "Participante",
+            author:
+              names.find((n) => n.user_id === m.user_id)?.name ||
+              ((await q("SELECT name FROM public_names WHERE user_id=$1", [m.user_id]))[0]?.name ||
+                "Participante") + (m.user_id.startsWith("guest:") ? " · Visitante" : ""),
             reactions: await q(
               "SELECT user_id,emoji FROM community_reactions WHERE message_id=$1",
               [m.id],

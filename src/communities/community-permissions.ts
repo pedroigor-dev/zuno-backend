@@ -60,18 +60,32 @@ export async function channelAccess(q: Query, channelId: string, user: Identity)
     )
       throw new HttpException("Canal não encontrado.", 404);
   }
-  return { ...channel, private: !!policy, allowedRoleIds: policy ? JSON.parse(policy.roles) : [] };
+  return {
+    ...channel,
+    guests:
+      !policy &&
+      !!(await q("SELECT since FROM public_channels WHERE channel_id=$1", [channel.id]))[0],
+    private: !!policy,
+    allowedRoleIds: policy ? JSON.parse(policy.roles) : [],
+  };
 }
 
 export async function setChannelAccess(
   q: Query,
   communityId: string,
   channelId: string,
-  policy: { private: boolean; allowedRoleIds: string[] },
+  policy: { guests?: boolean; private: boolean; allowedRoleIds: string[] },
 ) {
   const roles = await q("SELECT id FROM community_roles WHERE community_id=$1", [communityId]);
   if (policy.allowedRoleIds.some((id) => !roles.some((r) => r.id === id)))
     throw new HttpException("Cargo de outra comunidade ou inexistente.", 400);
+  if (policy.private || policy.guests === false)
+    await q("DELETE FROM public_channels WHERE channel_id=$1", [channelId]);
+  else if (policy.guests)
+    await q("INSERT INTO public_channels VALUES($1,$2) ON CONFLICT(channel_id) DO NOTHING", [
+      channelId,
+      new Date().toISOString(),
+    ]);
   await q("DELETE FROM community_channel_access WHERE channel_id=$1", [channelId]);
   if (policy.private)
     await q("INSERT INTO community_channel_access VALUES($1,$2)", [

@@ -170,6 +170,7 @@ export class CommunityManagement {
                 .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
                 .max(32),
               description: z.string().trim().max(140),
+              guests: z.boolean().optional(),
               private: z.boolean().optional(),
               allowedRoleIds: z.array(z.string().uuid()).max(20).optional(),
             })
@@ -195,6 +196,7 @@ export class CommunityManagement {
           [channelId],
         );
         await q("DELETE FROM community_messages WHERE channel_id=$1", [channelId]);
+        await q("DELETE FROM public_channels WHERE channel_id=$1", [channelId]);
         await q("DELETE FROM community_channels WHERE id=$1", [channelId]);
         await q("DELETE FROM community_channel_access WHERE channel_id=$1", [channelId]);
       } else {
@@ -208,6 +210,7 @@ export class CommunityManagement {
         if (v!.private !== undefined)
           await setChannelAccess(q, id, channelId, {
             private: v!.private,
+            guests: v!.guests,
             allowedRoleIds: v!.allowedRoleIds || [],
           });
       }
