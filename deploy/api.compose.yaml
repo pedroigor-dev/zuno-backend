@@ -25,6 +25,14 @@ services:
       TURN_URLS: ${TURN_URLS:-}
       TURN_SECRET: ${TURN_SECRET:-}
       STUN_URLS: ${STUN_URLS:-}
+      AVATAR_S3_BUCKET: ${AVATAR_S3_BUCKET:-}
+      AVATAR_S3_ENDPOINT: ${AVATAR_S3_ENDPOINT:-}
+      AVATAR_S3_PATH_STYLE: ${AVATAR_S3_PATH_STYLE:-false}
+      AWS_REGION: ${AWS_REGION:-auto}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    volumes:
+      - media:/app/data/avatars
     ports:
       - "127.0.0.1:3002:3002"
     read_only: true
@@ -34,3 +42,5 @@ services:
     security_opt: [no-new-privileges:true]
     mem_limit: 512m
     pids_limit: 128
+volumes:
+  media:

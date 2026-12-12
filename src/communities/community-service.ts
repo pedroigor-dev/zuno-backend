@@ -425,6 +425,7 @@ export class CommunityService implements OnModuleDestroy {
   }
   async rename(user: Identity, input: any) {
     const name = parse(z.string().trim().min(2).max(32), input?.name);
+    await this.profiles.rename(user.id, name);
     const ids = await this.store.transact(async (q) => {
       await q("UPDATE community_members SET name=$1 WHERE user_id=$2", [name, user.id]);
       return q("SELECT community_id FROM community_members WHERE user_id=$1", [user.id]);

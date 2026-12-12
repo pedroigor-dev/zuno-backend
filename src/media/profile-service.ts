@@ -8,6 +8,11 @@ import type { ProfileAvatar } from "../contracts/studio";
 export class ProfileService {
   private events = new EventEmitter();
   constructor(@Inject(AuthService) private auth: AuthService) {}
+  async rename(userId: string, name: string) {
+    await this.auth.store.transact((tx) =>
+      tx.put(`profile-name:${userId}`, name, Number.MAX_SAFE_INTEGER),
+    );
+  }
   async avatar(userId: string): Promise<ProfileAvatar | null> {
     return (
       (await this.auth.store.transact((tx) => tx.get<ProfileAvatar>(`avatar:${userId}`))) || null

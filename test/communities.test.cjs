@@ -153,6 +153,30 @@ test(
       assert.equal((await req(b))[0].id, id);
       assert.equal((await req(b, `/channels/${ch}/messages`)).messages.length, 50);
       await req(b, `/channels/${ch}/messages/${own.id}`, "DELETE");
+      // A renamed account must retain its name in new memberships and new sessions.
+      const identity = await app.get(AuthService).identity({ headers: { cookie: b } });
+      assert.equal(identity.name, "Bob novo");
+      let freshCookie;
+      await app
+        .get(AuthService)
+        .issue(
+          { headers: {} },
+          { cookie: (k, v) => (freshCookie = `${k}=${v}`) },
+          { ...identity, name: "Bob do GitHub" },
+        );
+      assert.equal(
+        (await app.get(AuthService).identity({ headers: { cookie: freshCookie } })).name,
+        "Bob novo",
+      );
+      const newGroup = await req(
+        freshCookie,
+        "",
+        "POST",
+        { name: "Nova comunidade após renomear" },
+        201,
+      );
+      const newMembership = (await req(freshCookie)).find((c) => c.id === newGroup.id);
+      assert.equal(newMembership.participants[0].name, "Bob novo");
     } finally {
       sockets.forEach((s) => s.disconnect());
       await app.close();

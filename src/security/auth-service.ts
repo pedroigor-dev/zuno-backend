@@ -31,7 +31,12 @@ export class AuthService {
     const token = cookie(req, cookieName());
     if (!/^[a-f0-9]{64}$/.test(token))
       throw new HttpException("Entre na sua conta para continuar.", 401);
-    const user = await this.store.transact((tx) => tx.get<Identity>("session:" + digest(token)));
+    const user = await this.store.transact(async (tx) => {
+      const identity = await tx.get<Identity>("session:" + digest(token));
+      if (!identity) return undefined;
+      const name = await tx.get<string>(`profile-name:${identity.id}`);
+      return name ? { ...identity, name } : identity;
+    });
     if (!user) throw new HttpException("Sua sessão expirou. Entre novamente.", 401);
     return user;
   }
@@ -105,7 +110,7 @@ export class AuthService {
             message:
               d >= 50
                 ? "Você usou suas 50 execuções de hoje."
-                : "Limite de 5 execuções por minuto atingido.",
+                : "Limite de 10 execuções por minuto atingido.",
             retryAfterSeconds: Math.ceil(((d >= 50 ? day : minute) - now) / 1000),
           },
           429,
