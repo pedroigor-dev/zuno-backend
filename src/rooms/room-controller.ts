@@ -12,12 +12,14 @@ import {
 import { AuthService, checkOrigin } from "../security/auth-service";
 import type { Request } from "express";
 import { RoomService } from "./room-service";
+import { CommunityRoomAccess } from "../communities/community-room-access";
 @Controller("rooms")
 export class RoomController {
   private attempts = new Map<string, { count: number; until: number }>();
   constructor(
     @Inject(RoomService) private readonly rooms: RoomService,
     @Inject(AuthService) private readonly accounts: AuthService,
+    @Inject(CommunityRoomAccess) private readonly communityAccess: CommunityRoomAccess,
   ) {}
   @Post() async create(@Body() input: unknown, @Req() req: Request) {
     const user = await this.accounts.identity(req);
@@ -38,7 +40,8 @@ export class RoomController {
     @Req() req: Request,
     @Headers("authorization") auth?: string,
   ) {
-    await this.accounts.identity(req);
+    const user = await this.accounts.identity(req);
+    await this.communityAccess.check(id, user.id);
     return this.rooms.read(id, auth?.replace(/^Bearer /, ""));
   }
 }

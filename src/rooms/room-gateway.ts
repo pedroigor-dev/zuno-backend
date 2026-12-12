@@ -15,6 +15,7 @@ import type { Request } from "express";
 import { RoomService } from "./room-service";
 import { ProfileService } from "../media/profile-service";
 import { VoiceService } from "./voice-service";
+import { CommunityRoomAccess } from "../communities/community-room-access";
 
 const origins = () =>
   (process.env.WEB_ORIGINS || "http://localhost:3001,http://127.0.0.1:3001").split(",");
@@ -34,8 +35,17 @@ export class RoomGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
 {
   private unsubscribeProfile?: () => void;
+  private revoked = (roomId: string, userId: string) => {
+    for (const socket of this.server.sockets.sockets.values()) {
+      if (socket.data.roomId === roomId && socket.data.userId === userId) {
+        socket.emit("room.revoked", { message: "Seu acesso à comunidade foi removido." });
+        socket.disconnect(true);
+      }
+    }
+  };
   onModuleDestroy() {
     this.unsubscribeProfile?.();
+    this.communityAccess.events.off("revoked", this.revoked);
   }
   @WebSocketServer() server!: Server;
   constructor(
@@ -43,8 +53,10 @@ export class RoomGateway
     @Inject(AuthService) private readonly accounts: AuthService,
     @Inject(VoiceService) private readonly voice: VoiceService,
     @Inject(ProfileService) private readonly profiles: ProfileService,
+    @Inject(CommunityRoomAccess) private readonly communityAccess: CommunityRoomAccess,
   ) {}
   afterInit(server: Server) {
+    this.communityAccess.events.on("revoked", this.revoked);
     this.unsubscribeProfile = this.profiles.subscribe((userId, avatar) => {
       const rooms = new Set<string>();
       for (const socket of server.sockets.sockets.values()) {
@@ -66,6 +78,7 @@ export class RoomGateway
         )
           throw new Error();
         const user = await this.accounts.identity(socket.request as Request);
+        await this.communityAccess.check(roomId, user.id);
         await this.accounts.limit("connections:" + user.id, 60, 60000);
         await this.rooms.read(roomId, token);
         socket.data = {
@@ -86,11 +99,16 @@ export class RoomGateway
   async handleConnection(socket: Socket) {
     const expiry = setInterval(() => {
       this.voice.expire(this.server, socket);
-      void this.accounts.identity(socket.request as Request).catch(() => socket.disconnect(true));
+      void this.accounts
+        .identity(socket.request as Request)
+        .then((user) => this.communityAccess.check(socket.data.roomId, user.id))
+        .catch(() => socket.disconnect(true));
     }, 30000);
     socket.once("disconnect", () => clearInterval(expiry));
-    await socket.join(socket.data.roomId);
     try {
+      await this.communityAccess.check(socket.data.roomId, socket.data.userId);
+      if (!socket.connected) return;
+      await socket.join(socket.data.roomId);
       socket.emit("room.snapshot", await this.rooms.read(socket.data.roomId, socket.data.token));
       this.presence(socket.data.roomId);
       socket.emit("voice.channels", this.voice.channels(socket.data.roomId));
@@ -112,6 +130,7 @@ export class RoomGateway
       return { ok: false, error: "Muitas ações de voz. Aguarde alguns segundos." };
     try {
       const user = await this.accounts.identity(socket.request as Request);
+      await this.communityAccess.check(socket.data.roomId, user.id);
       if (!socket.connected) throw new Error("Reconecte para continuar.");
       return await action(user.id);
     } catch (e) {
@@ -131,6 +150,7 @@ export class RoomGateway
       await this.accounts.limit("voice-joins:" + userId, 20, 60000);
       if (socket.data.voiceAttempt !== attempt) throw new Error("Entrada na voz cancelada.");
       const config = await this.voice.prepareConfig(userId);
+      await this.communityAccess.check(socket.data.roomId, userId);
       if (!socket.connected || socket.data.voiceAttempt !== attempt)
         throw new Error("Entrada na voz cancelada.");
       return this.voice.join(this.server, socket, channel, userId, config);
@@ -163,6 +183,7 @@ export class RoomGateway
       if (typeof input !== "string" || input.trim().length < 2 || input.length > 32)
         return { ok: false, error: "Use um nome entre 2 e 32 caracteres." };
       const user = await this.accounts.identity(socket.request as Request);
+      await this.communityAccess.check(socket.data.roomId, user.id);
       await this.accounts.limit("room-rename:" + user.id, 20, 60000);
       if (!socket.connected) throw new Error();
       socket.data.name = input.trim();
@@ -182,7 +203,9 @@ export class RoomGateway
     if (++socket.data.count > 40)
       return { ok: false, error: "Muitas alterações em sequência. Aguarde um instante." };
     try {
-      await this.accounts.identity(socket.request as Request);
+      const user = await this.accounts.identity(socket.request as Request);
+      await this.communityAccess.check(socket.data.roomId, user.id);
+      if (!socket.connected) throw new Error("Acesso encerrado.");
       const result = await this.rooms.apply(
         socket.data.roomId,
         socket.data.token,

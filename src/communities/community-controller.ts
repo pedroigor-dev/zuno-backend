@@ -43,6 +43,27 @@ export class CommunityController {
   ) {
     return this.changed(id, this.management.settings(await this.user(req, true), id, body));
   }
+  @Post(":id/members/:member/moderate") async moderate(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("member") member: string,
+    @Body() body: unknown,
+  ) {
+    const result = await this.management.moderate(await this.user(req, true), id, member, body);
+    this.service.events.emit("changed", [member], { communityId: id, revoked: true });
+    await this.service.notify(id);
+    return result;
+  }
+  @Get(":id/bans") async bans(@Req() req: Request, @Param("id") id: string) {
+    return this.management.bans(await this.user(req), id);
+  }
+  @Delete(":id/bans/:member") async unban(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("member") member: string,
+  ) {
+    return this.changed(id, this.management.unban(await this.user(req, true), id, member));
+  }
   @Post(":id/roles") async role(
     @Req() req: Request,
     @Param("id") id: string,

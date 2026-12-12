@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { AuthService, checkOrigin, publicMode } from "../security/auth-service";
 import { z } from "zod";
 import { RoomService } from "./room-service";
+import { CommunityRoomAccess } from "../communities/community-room-access";
 const schema = z.object({
   language: z.enum(["typescript", "javascript", "python"]),
   code: z.string().min(1).max(40000),
@@ -15,6 +16,7 @@ export class ExecutionController {
   constructor(
     @Inject(RoomService) private readonly rooms: RoomService,
     @Inject(AuthService) private readonly accounts: AuthService,
+    @Inject(CommunityRoomAccess) private readonly communityAccess: CommunityRoomAccess,
   ) {}
   @Post(":id/executions")
   async run(
@@ -24,6 +26,7 @@ export class ExecutionController {
     @Req() req: Request,
   ) {
     const user = await this.accounts.identity(req);
+    await this.communityAccess.check(id, user.id);
     checkOrigin(req);
     if (publicMode() && process.env.EXECUTION_ENABLED !== "true")
       throw new HttpException("Execu��o temporariamente desativada.", 503);

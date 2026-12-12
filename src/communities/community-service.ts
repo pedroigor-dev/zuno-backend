@@ -1,5 +1,5 @@
 import { CommunityManagement, assetView } from "./community-management";
-import { access } from "./community-permissions";
+import { access, channelAccess, setChannelAccess } from "./community-permissions";
 import { HttpException, Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -22,6 +22,8 @@ const channelSchema = z
       .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
       .max(32),
     description: z.string().trim().max(140).default(""),
+    private: z.boolean().default(false),
+    allowedRoleIds: z.array(z.string().uuid()).max(20).default([]),
   })
   .strict();
 const messageSchema = z
@@ -76,15 +78,38 @@ export class CommunityService implements OnModuleDestroy {
     return row;
   }
   private async channel(q: Query, id: string, user: Identity) {
-    const row = (await q("SELECT * FROM community_channels WHERE id=$1", [id]))[0];
-    if (!row) throw new HttpException("Canal não encontrado.", 404);
-    await this.member(q, row.community_id, user);
-    return row;
+    return channelAccess(q, id, user);
+  }
+  private async visibleChannels(q: Query, id: string, user: Identity) {
+    const channels = await q(
+      "SELECT id FROM community_channels WHERE community_id=$1 ORDER BY name,id",
+      [id],
+    );
+    const visible = [];
+    for (const ch of channels) {
+      try {
+        visible.push(await channelAccess(q, ch.id, user));
+      } catch (e) {
+        if (!(e instanceof HttpException) || e.getStatus() !== 404) throw e;
+      }
+    }
+    return visible;
   }
   async notify(id: string, channelId?: string) {
-    const users = await this.store.transact((q) =>
-      q("SELECT user_id FROM community_members WHERE community_id=$1", [id]),
-    );
+    const users = await this.store.transact(async (q) => {
+      const members = await q("SELECT user_id FROM community_members WHERE community_id=$1", [id]);
+      if (!channelId) return members;
+      const visible = [];
+      for (const m of members) {
+        try {
+          await channelAccess(q, channelId, { id: m.user_id, name: "" });
+          visible.push(m);
+        } catch (e) {
+          if (!(e instanceof HttpException) || e.getStatus() !== 404) throw e;
+        }
+      }
+      return visible;
+    });
     this.events.emit(
       "changed",
       users.map((u) => u.user_id),
@@ -113,10 +138,7 @@ export class CommunityService implements OnModuleDestroy {
             "SELECT user_id AS id,name FROM community_members WHERE community_id=$1 ORDER BY name,user_id",
             [c.id],
           ),
-          channels: await q(
-            "SELECT id,name,description FROM community_channels WHERE community_id=$1 ORDER BY name,id",
-            [c.id],
-          ),
+          channels: await this.visibleChannels(q, c.id, user),
         })),
       );
     });
@@ -185,6 +207,15 @@ export class CommunityService implements OnModuleDestroy {
       const invite = (await q("SELECT * FROM community_invites WHERE hash=$1", [digest(token)]))[0];
       if (!invite || Number(invite.expires) < Date.now() || invite.uses >= 100)
         throw new HttpException("Convite expirado ou indisponível.", 404);
+      if (
+        (
+          await q("SELECT user_id FROM community_bans WHERE community_id=$1 AND user_id=$2", [
+            invite.community_id,
+            user.id,
+          ])
+        ).length
+      )
+        throw new HttpException("Você está banido desta comunidade.", 403);
       const members = await q("SELECT user_id FROM community_members WHERE community_id=$1", [
         invite.community_id,
       ]);
@@ -221,6 +252,7 @@ export class CommunityService implements OnModuleDestroy {
         value.name,
         value.description,
       ]);
+      await setChannelAccess(q, id, channelId, value);
     });
     await this.notify(id);
     return { id: channelId };

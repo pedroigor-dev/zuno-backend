@@ -110,9 +110,11 @@ test(
       ]);
       const animated = await req(b, `/${id}/upload/attachment?name=animacao`, "POST", gif, 201);
       assert.equal(animated.animated, true);
+      await req(a, `/media/${animated.id}?animated=1`, "GET", undefined, 404);
       response = await fetch(base + `/communities/media/${animated.id}?animated=1`, {
-        headers: { Cookie: a.cookie },
+        headers: { Cookie: b.cookie },
       });
+      assert.equal(response.status, 200);
       assert.equal((await sharp(Buffer.from(await response.arrayBuffer())).metadata()).pages, 2);
       const excessive = Buffer.concat([header, ...Array(61).fill(frame), Buffer.from("3b", "hex")]);
       await req(a, `/${id}/upload/banner?name=too_long`, "POST", excessive, 400);

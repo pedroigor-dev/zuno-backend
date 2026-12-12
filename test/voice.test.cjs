@@ -180,6 +180,8 @@ test("leaving while authentication is pending cancels the join instead of creati
       },
       leave: () => ({ ok: true }),
     },
+    {},
+    { check: async () => {} },
   );
   const socket = { data: {}, connected: true, request: {} };
   const pending = gateway.voiceJoin(socket, "lounge");
@@ -213,6 +215,8 @@ test("leaving during TURN credential fetch prevents ghost presence", async () =>
       },
       leave: () => ({ ok: true }),
     },
+    {},
+    { check: async () => {} },
   );
   const socket = { data: {}, connected: true, request: {} };
   const pending = gateway.voiceJoin(socket, "lounge");

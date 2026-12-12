@@ -29,6 +29,8 @@ export class CommunityStore implements OnModuleInit, OnModuleDestroy {
       CREATE INDEX IF NOT EXISTS community_assets_scope ON community_assets(community_id,kind);
       CREATE TABLE IF NOT EXISTS community_message_assets (message_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS community_invites (hash TEXT PRIMARY KEY, community_id TEXT NOT NULL, expires BIGINT NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS community_channel_access (channel_id TEXT PRIMARY KEY, roles TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS community_bans (community_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, reason TEXT NOT NULL, actor_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(community_id,user_id));
     `;
     if (process.env.DATABASE_URL) {
       this.pg = new Pool({ connectionString: process.env.DATABASE_URL });

@@ -3,7 +3,8 @@ import { HttpException, Inject, Injectable } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CommunityStore, type Query } from "./community-store";
-import { access, permissions } from "./community-permissions";
+import { access, channelAccess, setChannelAccess, permissions } from "./community-permissions";
+import { CommunityRoomAccess } from "./community-room-access";
 import type { Identity } from "../security/auth-service";
 import { CommunityMediaStorage } from "../media/avatar-storage";
 import { encodeCommunityMedia } from "./encode-community-media";
@@ -23,6 +24,7 @@ export class CommunityManagement {
     @Inject(CommunityStore) private store: CommunityStore,
     @Inject(RoomService) private rooms: RoomService,
     @Inject(CommunityMediaStorage) private storage: CommunityMediaStorage,
+    @Inject(CommunityRoomAccess) private roomAccess: CommunityRoomAccess,
   ) {}
 
   async describe(q: Query, id: string, user: Identity, owner: string) {
@@ -168,6 +170,8 @@ export class CommunityManagement {
                 .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
                 .max(32),
               description: z.string().trim().max(140),
+              private: z.boolean().optional(),
+              allowedRoleIds: z.array(z.string().uuid()).max(20).optional(),
             })
             .strict(),
           input,
@@ -192,6 +196,7 @@ export class CommunityManagement {
         );
         await q("DELETE FROM community_messages WHERE channel_id=$1", [channelId]);
         await q("DELETE FROM community_channels WHERE id=$1", [channelId]);
+        await q("DELETE FROM community_channel_access WHERE channel_id=$1", [channelId]);
       } else {
         if (channels.some((c) => c.name === v!.name && c.id !== channelId))
           throw new HttpException("Este nome já está em uso.", 409);
@@ -200,6 +205,11 @@ export class CommunityManagement {
           v!.description,
           channelId,
         ]);
+        if (v!.private !== undefined)
+          await setChannelAccess(q, id, channelId, {
+            private: v!.private,
+            allowedRoleIds: v!.allowedRoleIds || [],
+          });
       }
     });
     return { ok: true };
@@ -216,6 +226,71 @@ export class CommunityManagement {
         [id, Date.now()],
       );
     });
+  }
+  async moderate(user: Identity, id: string, target: string, input: unknown) {
+    const v = valid(
+      z
+        .object({ action: z.enum(["kick", "ban"]), reason: z.string().trim().max(300).default("") })
+        .strict(),
+      input,
+    );
+    const roomId = await this.store.transact(async (q) => {
+      const c = await access(q, id, user, v.action === "ban" ? "banMembers" : "kickMembers");
+      if (target === c.owner_id || target === user.id)
+        throw new HttpException("Não é possível moderar o dono ou a própria conta.", 403);
+      const m = (
+        await q("SELECT name FROM community_members WHERE community_id=$1 AND user_id=$2", [
+          id,
+          target,
+        ])
+      )[0];
+      if (!m) throw new HttpException("Participante não encontrado.", 404);
+      // Only the owner can moderate another moderator; no implicit role hierarchy.
+      const roles = await q(
+        "SELECT r.permissions FROM community_roles r JOIN community_member_roles m ON m.role_id=r.id WHERE r.community_id=$1 AND m.user_id=$2",
+        [id, target],
+      );
+      if (
+        c.owner_id !== user.id &&
+        roles.some((r) =>
+          JSON.parse(r.permissions).some((p: string) => ["kickMembers", "banMembers"].includes(p)),
+        )
+      )
+        throw new HttpException("Somente o dono pode moderar outro moderador.", 403);
+      if (v.action === "ban")
+        await q("INSERT INTO community_bans VALUES($1,$2,$3,$4,$5,$6)", [
+          id,
+          target,
+          m.name,
+          v.reason,
+          user.id,
+          new Date().toISOString(),
+        ]);
+      await q(
+        "DELETE FROM community_member_roles WHERE user_id=$1 AND role_id IN (SELECT id FROM community_roles WHERE community_id=$2)",
+        [target, id],
+      );
+      await q("DELETE FROM community_members WHERE community_id=$1 AND user_id=$2", [id, target]);
+      return c.room_id as string;
+    });
+    this.roomAccess.revoke(roomId, target);
+    return { ok: true };
+  }
+  async bans(user: Identity, id: string) {
+    return this.store.transact(async (q) => {
+      await access(q, id, user, "banMembers");
+      return q(
+        "SELECT user_id,name,reason,created_at FROM community_bans WHERE community_id=$1 ORDER BY created_at DESC",
+        [id],
+      );
+    });
+  }
+  async unban(user: Identity, id: string, target: string) {
+    await this.store.transact(async (q) => {
+      await access(q, id, user, "banMembers");
+      await q("DELETE FROM community_bans WHERE community_id=$1 AND user_id=$2", [id, target]);
+    });
+    return { ok: true };
   }
   async upload(user: Identity, id: string, kind: string, name: string, body: Buffer) {
     valid(z.enum(["icon", "banner", "attachment", "emoji"]), kind);
@@ -294,6 +369,16 @@ export class CommunityManagement {
       const a = (await q("SELECT * FROM community_assets WHERE id=$1", [assetId]))[0];
       if (!a) throw new HttpException("Imagem não encontrada.", 404);
       await access(q, a.community_id, user);
+      if (a.kind === "attachment") {
+        const message = (
+          await q(
+            "SELECT m.channel_id FROM community_messages m JOIN community_message_assets a ON a.message_id=m.id WHERE a.asset_id=$1",
+            [assetId],
+          )
+        )[0];
+        if (message) await channelAccess(q, message.channel_id, user);
+        else if (a.user_id !== user.id) throw new HttpException("Imagem não encontrada.", 404);
+      }
       return a;
     });
     try {

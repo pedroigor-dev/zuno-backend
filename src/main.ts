@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { CommunityRoomAccess } from "./communities/community-room-access";
 import { CommunityManagement } from "./communities/community-management";
 import { CommunityController } from "./communities/community-controller";
 import { CommunityStore } from "./communities/community-store";
@@ -37,6 +38,7 @@ class HealthController {
     AvatarController,
   ],
   providers: [
+    CommunityRoomAccess,
     CommunityStore,
     CommunityManagement,
     CommunityMediaStorage,
