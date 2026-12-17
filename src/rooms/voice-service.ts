@@ -1,3 +1,4 @@
+import type { SecurityStore } from "../security/security-store";
 import { Injectable } from "@nestjs/common";
 import { createHmac, randomUUID } from "node:crypto";
 import type { Server, Socket } from "socket.io";
@@ -29,6 +30,8 @@ export class VoiceService {
   config(userId: string): VoiceConfig {
     if (process.env.VOICE_ENABLED === "false")
       throw new Error("As salas de voz estão desativadas.");
+    if (process.env.TURN_PROVIDER === "socket")
+      return { iceServers: [], iceTransportPolicy: "relay", expiresAt: Date.now() + 3600000 };
     if (process.env.TURN_PROVIDER === "direct") {
       if (process.env.VOICE_RELAY_ONLY === "true") throw new Error("Modo de voz incompatível.");
       return {
@@ -72,6 +75,105 @@ export class VoiceService {
       iceTransportPolicy: publicMode() || process.env.VOICE_RELAY_ONLY === "true" ? "relay" : "all",
       expiresAt,
     };
+  }
+
+  // Reserve in blocks, never persist frames or query Postgres for every packet.
+  private period = "";
+  private credit = 0;
+  private reserving?: Promise<void>;
+  private exhausted = false;
+  private month() {
+    return new Date().toISOString().slice(0, 7);
+  }
+  async checkBudget(store: SecurityStore) {
+    const period = this.month();
+    if (period !== this.period) {
+      this.period = period;
+      this.credit = 0;
+      this.exhausted = false;
+    }
+    if (this.credit >= 5120) return;
+    if (!this.reserving && !this.exhausted) {
+      this.reserving = store
+        .transact(async (tx) => {
+          const key = "audio-budget:" + period;
+          const spent = (await tx.get<number>(key)) ?? 0;
+          const amount = Math.min(512000, 500_000_000 - spent);
+          if (amount > 0) await tx.put(key, spent + amount, Date.now() + 35 * 86400000);
+          return amount;
+        })
+        .then((amount) => {
+          if (period !== this.period) return;
+          if (amount > 0) this.credit += amount;
+          else this.exhausted = true;
+        })
+        .finally(() => {
+          this.reserving = undefined;
+        });
+    }
+    await this.reserving;
+    if (this.exhausted || this.credit < 5120)
+      throw Error("A franquia mensal de voz do Zuno acabou.");
+  }
+  forward(server: Server, socket: Socket, data: unknown, store: SecurityStore) {
+    if (process.env.TURN_PROVIDER !== "socket" || !socket.connected) return;
+    const sender = this.members.get(socket.id),
+      now = Date.now();
+    if (
+      !sender ||
+      sender.muted ||
+      sender.deafened ||
+      sender.expiresAt <= now ||
+      !data ||
+      typeof data !== "object" ||
+      !("session" in data) ||
+      data.session !== sender.session ||
+      !("pcm" in data) ||
+      !Buffer.isBuffer(data.pcm) ||
+      data.pcm.length !== 640
+    )
+      return;
+    if (!socket.data.audioUntil || now >= socket.data.audioUntil) {
+      socket.data.audioUntil = now + 1000;
+      socket.data.audioCount = 0;
+    }
+    if (++socket.data.audioCount > 30) return;
+    if (this.period !== this.month() || this.credit < 5120) {
+      if (!this.reserving)
+        void this.checkBudget(store).catch(() => {
+          for (const id of [...this.members.keys()]) {
+            const peer = server.sockets.sockets.get(id);
+            if (!peer) continue;
+            this.leave(server, peer);
+            peer.emit("voice.ended", {
+              error: this.exhausted
+                ? "A franquia mensal de voz do Zuno acabou."
+                : "Voz pausada. Não foi possível verificar a franquia.",
+            });
+          }
+        });
+      return;
+    }
+    for (const target of this.members.values()) {
+      if (
+        target.id === sender.id ||
+        target.roomId !== sender.roomId ||
+        target.channel !== sender.channel ||
+        target.deafened ||
+        target.expiresAt <= now
+      )
+        continue;
+      // Charge 1024 bytes per 640-byte frame, including a margin for framing.
+      this.credit -= 1024;
+      const dest = server.sockets.sockets.get(target.id);
+      if (dest?.conn.transport.writable)
+        dest.emit("voice.frame", {
+          from: sender.id,
+          session: sender.session,
+          targetSession: target.session,
+          pcm: data.pcm,
+        });
+    }
   }
 
   private roster(roomId: string, channel: VoiceChannel) {
@@ -169,6 +271,7 @@ export class VoiceService {
     return { ok: true };
   }
   signal(server: Server, socket: Socket, input: unknown) {
+    if (process.env.TURN_PROVIDER === "socket") throw new Error("Conexões diretas desativadas.");
     const signal = voiceSignalSchema.parse(input),
       sender = this.members.get(socket.id),
       target = this.members.get(signal.to);

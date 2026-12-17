@@ -152,7 +152,18 @@ export class RoomGateway
     return this.voiceAction(socket, async (userId) => {
       await this.accounts.limit("voice-joins:" + userId, 20, 60000);
       if (socket.data.voiceAttempt !== attempt) throw new Error("Entrada na voz cancelada.");
-      if (process.env.TURN_PROVIDER === "direct") {
+      if (process.env.TURN_PROVIDER === "socket") {
+        if (
+          !channel ||
+          typeof channel !== "object" ||
+          !("socketConsent" in channel) ||
+          channel.socketConsent !== true ||
+          !("channel" in channel)
+        )
+          throw new Error("Atualize o Zuno e confirme o aviso de voz.");
+        channel = channel.channel;
+        await this.voice.checkBudget(this.accounts.store);
+      } else if (process.env.TURN_PROVIDER === "direct") {
         if (
           !channel ||
           typeof channel !== "object" ||
@@ -178,6 +189,10 @@ export class RoomGateway
   @SubscribeMessage("voice.state")
   voiceState(@ConnectedSocket() socket: Socket, @MessageBody() input: unknown) {
     return this.voiceAction(socket, () => this.voice.state(this.server, socket, input));
+  }
+  @SubscribeMessage("voice.frame")
+  audio(@ConnectedSocket() socket: Socket, @MessageBody() data: unknown) {
+    this.voice.forward(this.server, socket, data, this.accounts.store);
   }
   @SubscribeMessage("voice.signal")
   voiceSignal(@ConnectedSocket() socket: Socket, @MessageBody() input: unknown) {

@@ -111,6 +111,37 @@ test("guest shares central chat, voice and drawing without member privileges", a
     assert.equal(joined.config.iceTransportPolicy, "all");
     assert.ok(joined.config.iceServers.every((s) => s.urls.every((u) => u.startsWith("stun:"))));
     assert.deepEqual(joined.roster.members.map((m) => m.name).sort(), ["Ana", "Visitante"]);
+    await send(a, "voice.leave", null);
+    await send(v, "voice.leave", null);
+    process.env.TURN_PROVIDER = "socket";
+    assert.equal((await send(a, "voice.join", consent)).ok, false);
+    const socketJoin = { channel: "lounge", socketConsent: true };
+    const host = await send(a, "voice.join", socketJoin),
+      guest = await send(v, "voice.join", socketJoin);
+    assert.equal(host.ok, true);
+    assert.equal(guest.ok, true);
+    assert.deepEqual(host.config.iceServers, []);
+    assert.equal((await send(a, "voice.signal", {})).ok, false);
+    const received = [];
+    v.on("voice.frame", (data) => received.push(data));
+    const frame = { session: host.self.session, pcm: Buffer.alloc(640, 128) };
+    a.emit("voice.frame", { ...frame, session: "stale" });
+    a.emit("voice.frame", { ...frame, pcm: Buffer.alloc(641) });
+    await send(a, "voice.state", { muted: true, deafened: false });
+    a.emit("voice.frame", frame);
+    await send(a, "voice.state", { muted: false, deafened: false });
+    const delivered = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error("No audio")), 2000);
+      v.once("voice.frame", () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+    a.emit("voice.frame", frame);
+    await delivered;
+    assert.equal(received.length, 1);
+    assert.equal(received[0].targetSession, guest.self.session);
+    assert.deepEqual(received[0].pcm, frame.pcm);
     const drawing = {
       elements: [
         {

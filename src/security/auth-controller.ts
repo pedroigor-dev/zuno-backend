@@ -32,6 +32,7 @@ export class AuthController {
       github: enabled("github"),
       development: devEnabled(),
       execution: !publicMode() || process.env.EXECUTION_ENABLED === "true",
+      socketVoice: process.env.TURN_PROVIDER === "socket",
       directVoice: process.env.TURN_PROVIDER === "direct",
       voice:
         process.env.VOICE_ENABLED !== "false" &&

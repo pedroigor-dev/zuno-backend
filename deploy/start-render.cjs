@@ -33,7 +33,7 @@ launch("node", ["dist/main.js"], "api", {
   ENABLE_DEV_AUTH: "false",
   EXECUTION_ENABLED: "false",
   VOICE_ENABLED: process.env.VOICE_ENABLED ?? "true",
-  TURN_PROVIDER: process.env.TURN_PROVIDER ?? "direct",
+  TURN_PROVIDER: "socket",
   ZUNO_GUEST_ONLY: "true",
   PUBLIC_WEB_URL: origin,
   WEB_ORIGINS: origin,
