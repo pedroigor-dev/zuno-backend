@@ -77,9 +77,7 @@ export class AuthController {
   }
   @Post("logout") async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     checkOrigin(req);
-    await this.auth.store.transact((tx) =>
-      tx.remove("session:" + digest(cookie(req, cookieName()))),
-    );
+    await this.auth.revokeCurrent(req);
     res.clearCookie(cookieName(), {
       httpOnly: true,
       secure: publicMode(),
@@ -103,6 +101,7 @@ export class AuthController {
     return this.begin("google", returnTo, req, res);
   }
   private async begin(provider: Provider, returnTo: string, req: Request, res: Response) {
+    res.setHeader("Cache-Control", "no-store");
     if (!enabled(provider)) throw new HttpException("Login ainda não configurado.", 503);
     await this.auth.limit("oauth:" + digest(req.ip || "local"), 20, 3600000);
     let target: URL;
@@ -215,7 +214,20 @@ export class AuthController {
         }),
       });
       if (!result.ok) throw new Error();
-      const { id_token } = (await result.json()) as { id_token?: string };
+      const { id_token, scope } = (await result.json()) as { id_token?: string; scope?: string };
+      if (
+        scope !== undefined &&
+        (typeof scope !== "string" ||
+          scope
+            .split(/\s+/)
+            .some(
+              (s) =>
+                !["openid", "profile", "https://www.googleapis.com/auth/userinfo.profile"].includes(
+                  s,
+                ),
+            ))
+      )
+        throw new Error();
       if (!id_token) throw new Error();
       const ticket = await googleClient.verifyIdToken({ idToken: id_token, audience: clientId });
       const profile = ticket.getPayload();
@@ -237,6 +249,7 @@ export class AuthController {
     res.redirect(pending.returnTo);
   }
   private async githubSession(code: string, pending: OAuthState, res: Response, req: Request) {
+    if (!enabled("github")) throw new HttpException("GitHub indisponível.", 503);
     const tokenResponse = await fetch("https://github.com/login/oauth/access_token", {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -250,9 +263,15 @@ export class AuthController {
       }),
       signal: AbortSignal.timeout(10000),
     });
-    const token = (await tokenResponse.json()) as { access_token?: string };
+    const token = (await tokenResponse.json()) as { access_token?: string; scope?: string };
     if (!tokenResponse.ok || !token.access_token)
       throw new HttpException("GitHub não autorizou o login. Tente novamente.", 401);
+    // An OAuth App can inherit grants from an earlier authorization.
+    if (typeof token.scope !== "string" || token.scope.trim() !== "")
+      throw new HttpException(
+        "Permissões inesperadas. Revogue o acesso do Zuno no GitHub e tente de novo.",
+        403,
+      );
     const profile = await fetch("https://api.github.com/user", {
       headers: {
         Authorization: `Bearer ${token.access_token}`,
@@ -261,6 +280,11 @@ export class AuthController {
       },
       signal: AbortSignal.timeout(10000),
     });
+    if (profile.headers.get("x-oauth-scopes")?.trim())
+      throw new HttpException(
+        "O GitHub concedeu permissões adicionais. Revogue o acesso e tente novamente.",
+        403,
+      );
     const user = (await profile.json()) as { id?: number; login?: string };
     if (!profile.ok || !Number.isSafeInteger(user.id) || !user.login)
       throw new HttpException("Não foi possível confirmar sua conta GitHub.", 401);

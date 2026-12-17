@@ -98,6 +98,8 @@ export class RoomGateway
     });
   }
   async handleConnection(socket: Socket) {
+    const unwatch = this.accounts.watch(socket.request as Request, () => socket.disconnect(true));
+    socket.once("disconnect", unwatch);
     const expiry = setInterval(() => {
       this.voice.expire(this.server, socket);
       void this.accounts

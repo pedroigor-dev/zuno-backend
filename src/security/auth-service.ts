@@ -1,6 +1,7 @@
 import { Injectable, Inject, HttpException } from "@nestjs/common";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
+import { EventEmitter } from "node:events";
 import { SecurityStore } from "./security-store";
 
 export type Identity = { id: string; name: string };
@@ -42,7 +43,7 @@ export class AuthService {
       if (!allowGuest) throw new HttpException("Entre em uma conta para continuar.", 403);
       return { id: user.id, name: "Visitante" };
     }
-    return user;
+    return { id: user.id, name: user.name };
   }
   async issue(req: Request, res: Response, user: Identity) {
     const ttl = user.id.startsWith("guest:") ? 86400000 : 7 * 86400000;
@@ -56,8 +57,34 @@ export class AuthService {
           await tx.put("claim:" + digest(token), prior.id, Date.now() + 1800000);
         await tx.remove("session:" + digest(old));
       }
-      await tx.put("session:" + digest(token), user, expires);
+      const ua = req.headers["user-agent"] || "";
+      const browser = /Edg\//.test(ua)
+        ? "Edge"
+        : /Firefox/.test(ua)
+          ? "Firefox"
+          : /Chrome/.test(ua)
+            ? "Chrome"
+            : /Safari/.test(ua)
+              ? "Safari"
+              : "Navegador";
+      const device = /Android/.test(ua)
+        ? "Android"
+        : /iPhone|iPad/.test(ua)
+          ? "iOS"
+          : /Windows/.test(ua)
+            ? "Windows"
+            : /Macintosh/.test(ua)
+              ? "macOS"
+              : /Linux/.test(ua)
+                ? "Linux"
+                : "";
+      await tx.put(
+        "session:" + digest(token),
+        { ...user, created: Date.now(), device: [browser, device].filter(Boolean).join(" · ") },
+        expires,
+      );
     });
+    if (cookie(req, cookieName())) this.revoked.emit(digest(cookie(req, cookieName())));
     res.cookie(cookieName(), token, {
       httpOnly: true,
       secure: publicMode(),
@@ -65,6 +92,20 @@ export class AuthService {
       path: "/",
       maxAge: ttl,
     });
+  }
+  readonly revoked = new EventEmitter();
+  watch(req: Request, disconnect: () => void) {
+    const key = digest(cookie(req, cookieName()));
+    this.revoked.once(key, disconnect);
+    return () => this.revoked.off(key, disconnect);
+  }
+  async revokeCurrent(req: Request) {
+    const key = digest(cookie(req, cookieName()));
+    await this.store.transact(async (tx) => {
+      await tx.remove("session:" + key);
+      await tx.remove("claim:" + key);
+    });
+    this.revoked.emit(key);
   }
   async limit(key: string, max: number, window: number) {
     const until = (Math.floor(Date.now() / window) + 1) * window;

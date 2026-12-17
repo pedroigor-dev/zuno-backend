@@ -5,6 +5,9 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 type Tx = {
+  sessions(
+    id: string,
+  ): Promise<{ key: string; expires: number; device: string; created: number | null }[]>;
   get<T>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown, expires: number): Promise<void>;
   remove(key: string): Promise<void>;
@@ -65,6 +68,24 @@ export class SecurityStore implements OnModuleDestroy, OnModuleInit {
         } else this.sqlite!.exec("BEGIN IMMEDIATE");
         await query("DELETE FROM studio_security WHERE expires < $1", [Date.now()]);
         const result = await fn({
+          sessions: async (id) => {
+            const field = client ? "(value::jsonb->>'id')" : "json_extract(value,'$.id')";
+            const rows = await query(
+              "SELECT key,value,expires FROM studio_security WHERE key LIKE 'session:%' AND " +
+                field +
+                "=$1 ORDER BY expires DESC",
+              [id],
+            );
+            return rows.map((row) => {
+              const data = JSON.parse(String(row.value));
+              return {
+                key: String(row.key),
+                device: data.device || "Navegador",
+                created: data.created || null,
+                expires: Number(row.expires),
+              };
+            });
+          },
           get: async <V>(key: string) => {
             const rows = await query("SELECT value FROM studio_security WHERE key=$1", [key]);
             return rows[0] ? (JSON.parse(String(rows[0].value)) as V) : undefined;

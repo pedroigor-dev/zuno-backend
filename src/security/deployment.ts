@@ -31,6 +31,19 @@ export function validateDeployment() {
     if (url.protocol !== "https:" || url.hostname === "localhost" || url.username || url.password)
       throw new Error("Public authentication requires HTTPS URLs.");
   }
+  const origin = new URL(process.env.PUBLIC_WEB_URL!);
+  if (origin.origin !== process.env.PUBLIC_WEB_URL || process.env.WEB_ORIGINS !== origin.origin)
+    throw new Error("Set WEB_ORIGINS to the exact frontend origin.");
+  for (const provider of google ? ["github", "google"] : ["github"]) {
+    const callback = new URL(process.env[provider.toUpperCase() + "_CALLBACK_URL"]!);
+    if (
+      callback.pathname !== "/auth/" + provider + "/callback" ||
+      callback.search ||
+      callback.hash ||
+      callback.origin !== new URL(process.env.GITHUB_CALLBACK_URL!).origin
+    )
+      throw new Error("Invalid OAuth callback URL.");
+  }
   if (process.env.EXECUTION_ENABLED === "true") {
     if (
       !process.env.RUNNER_URL?.startsWith("https://") ||

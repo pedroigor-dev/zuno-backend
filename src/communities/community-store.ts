@@ -14,6 +14,7 @@ export class CommunityStore implements OnModuleInit, OnModuleDestroy {
   private ready: Promise<unknown>;
   constructor() {
     const ddl = `
+ CREATE TABLE IF NOT EXISTS media_cleanup (path TEXT PRIMARY KEY,kind TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS central_studio (id TEXT PRIMARY KEY,room_id TEXT UNIQUE NOT NULL,room_token TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS public_guests (hash TEXT PRIMARY KEY,user_id TEXT UNIQUE NOT NULL,name TEXT NOT NULL,expires BIGINT NOT NULL);
  CREATE TABLE IF NOT EXISTS public_channels (channel_id TEXT PRIMARY KEY,since TEXT NOT NULL);

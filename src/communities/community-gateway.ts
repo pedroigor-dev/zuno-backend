@@ -47,6 +47,8 @@ export class CommunityGateway implements OnGatewayInit, OnModuleDestroy {
           void socket.join("central");
           this.central();
         });
+        const unwatch = this.auth.watch(socket.request as Request, () => socket.disconnect(true));
+        socket.once("disconnect", unwatch);
         const expiry = setInterval(
           () =>
             void this.auth

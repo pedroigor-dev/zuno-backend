@@ -166,9 +166,11 @@ test("guest shares central chat, voice and drawing without member privileges", a
       (await call(chat, upgraded)).messages.find((m) => m.id === secondMessage.id).author,
       "Ana",
     );
+    const disconnected = new Promise((ok) => v.once("disconnect", ok));
     await call("/auth/logout", g, {});
     await call(api, g, undefined, 401);
-    assert.equal((await send(v, "voice.join", "focus")).ok, false);
+    await disconnected;
+    assert.equal(v.connected, false);
   } finally {
     sockets.forEach((s) => s.disconnect());
     await app.close();

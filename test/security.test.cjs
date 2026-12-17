@@ -105,14 +105,21 @@ test("GitHub OAuth binds state to browser, uses PKCE and rejects replay/open red
   await app.listen(0, "127.0.0.1");
   const base = await app.getUrl(),
     originalFetch = global.fetch;
-  let verifier;
+  let verifier,
+    grant = "",
+    reported = "";
   global.fetch = async (url, options) => {
     if (url === "https://github.com/login/oauth/access_token") {
       verifier = JSON.parse(options.body).code_verifier;
-      return new Response(JSON.stringify({ access_token: "mock-provider-token" }), { status: 200 });
+      return new Response(JSON.stringify({ scope: grant, access_token: "mock-provider-token" }), {
+        status: 200,
+      });
     }
     if (url === "https://api.github.com/user")
-      return new Response(JSON.stringify({ id: 12345, login: "tester" }), { status: 200 });
+      return new Response(JSON.stringify({ id: 12345, login: "tester" }), {
+        status: 200,
+        headers: { "x-oauth-scopes": reported },
+      });
     return originalFetch(url, options);
   };
   try {
@@ -153,6 +160,22 @@ test("GitHub OAuth binds state to browser, uses PKCE and rejects replay/open red
       await originalFetch(base + "/auth/me", { headers: { Cookie: session } })
     ).json();
     assert.equal(me.user.id, "github:12345");
+    for (const [scope, header] of [
+      ["repo", ""],
+      ["", "user:email"],
+      [undefined, ""],
+    ]) {
+      grant = scope;
+      reported = header;
+      const r = await originalFetch(base + "/auth/github", { redirect: "manual" });
+      const nonce = new URL(r.headers.get("location")).searchParams.get("state");
+      const result = await originalFetch(base + "/auth/github/callback?code=x&state=" + nonce, {
+        redirect: "manual",
+        headers: { cookie: r.headers.get("set-cookie").split(";")[0] },
+      });
+      assert.equal(result.status, 403);
+      assert.ok(!result.headers.getSetCookie().some((c) => c.startsWith("zuno_session=")));
+    }
   } finally {
     global.fetch = originalFetch;
     delete process.env.GITHUB_CLIENT_ID;

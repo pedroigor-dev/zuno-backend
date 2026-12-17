@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { AccountController } from "./security/account-controller";
 import { CommunityRoomAccess } from "./communities/community-room-access";
 import { CommunityManagement } from "./communities/community-management";
 import { CommunityController } from "./communities/community-controller";
@@ -30,6 +31,7 @@ class HealthController {
 }
 @Module({
   controllers: [
+    AccountController,
     CommunityController,
     HealthController,
     RoomController,
@@ -58,6 +60,16 @@ class AppModule {}
 export async function createApp() {
   validateDeployment();
   const app = await NestFactory.create(AppModule, { logger: ["error", "warn"], bodyParser: false });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.removeHeader("X-Powered-By");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader("Cache-Control", "private, no-store");
+    if (process.env.ZUNO_DEPLOYMENT === "public")
+      res.setHeader("Strict-Transport-Security", "max-age=31536000");
+    next();
+  });
   app.enableCors({
     credentials: true,
     origin: (process.env.WEB_ORIGINS || "http://localhost:3001,http://127.0.0.1:3001").split(","),

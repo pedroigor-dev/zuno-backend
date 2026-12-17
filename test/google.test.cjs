@@ -18,11 +18,14 @@ test("Google binds browser, provider, nonce, PKCE and session to the verified su
   await app.listen(0, "127.0.0.1");
   const base = await app.getUrl(),
     request = global.fetch;
-  let query, nonce, verifier;
+  let query,
+    nonce,
+    verifier,
+    scope = "openid https://www.googleapis.com/auth/userinfo.profile";
   t.mock.method(global, "fetch", async (url, opts) => {
     if (url !== "https://oauth2.googleapis.com/token") return request(url, opts);
     verifier = opts.body.get("code_verifier");
-    return Response.json({ id_token: "fake" });
+    return Response.json({ id_token: "fake", scope });
   });
   t.mock.method(OAuth2Client.prototype, "verifyIdToken", async ({ audience }) => {
     assert.equal(audience, "test-client");
@@ -48,6 +51,9 @@ test("Google binds browser, provider, nonce, PKCE and session to the verified su
   const mismatch = await begin();
   nonce = "bad";
   assert.equal((await get(...mismatch)).status, 401);
+  scope = "openid profile https://www.googleapis.com/auth/drive";
+  assert.equal((await get(...(await begin()))).status, 401);
+  scope = "openid profile";
   const args = await begin();
   assert.equal((await get(args[0])).status, 400);
   const result = await get(...args);
