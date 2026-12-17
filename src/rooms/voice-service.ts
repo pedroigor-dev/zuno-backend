@@ -98,7 +98,7 @@ export class VoiceService {
         .transact(async (tx) => {
           const key = "audio-budget:" + period;
           const spent = (await tx.get<number>(key)) ?? 0;
-          const amount = Math.min(512000, 500_000_000 - spent);
+          const amount = Math.min(512000, 1_000_000_000 - spent);
           if (amount > 0) await tx.put(key, spent + amount, Date.now() + 35 * 86400000);
           return amount;
         })

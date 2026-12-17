@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { VoiceService } = require("../dist/rooms/voice-service");
 test("socket audio reserves only remaining monthly bytes and fails closed across restarts", async () => {
-  let spent = 499990000;
+  let spent = 999_990_000;
   const db = {
     transact: async (f) =>
       f({
@@ -14,7 +14,7 @@ test("socket audio reserves only remaining monthly bytes and fails closed across
   };
   const svc = new VoiceService();
   await Promise.all([svc.checkBudget(db), svc.checkBudget(db)]);
-  assert.equal(spent, 500000000);
+  assert.equal(spent, 1_000_000_000);
   await assert.rejects(new VoiceService().checkBudget(db), /franquia/);
 });
 test("audio stays within a room and channel and excludes deafened listeners", () => {
