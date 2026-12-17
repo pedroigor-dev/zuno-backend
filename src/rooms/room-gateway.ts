@@ -158,6 +158,8 @@ export class RoomGateway
           typeof channel !== "object" ||
           !("socketConsent" in channel) ||
           channel.socketConsent !== true ||
+          !("codec" in channel) ||
+          channel.codec !== "opus1" ||
           !("channel" in channel)
         )
           throw new Error("Atualize o Zuno e confirme o aviso de voz.");

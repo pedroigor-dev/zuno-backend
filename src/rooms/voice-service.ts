@@ -14,6 +14,10 @@ import {
   type VoiceMember,
 } from "../contracts/studio";
 
+// 60 ms at 32 kbps. Include both binary UUIDs plus 240 bytes for Socket.IO, WebSocket and transport overhead.
+const OPUS_BYTES = 240;
+const FRAME_COST = OPUS_BYTES + 32 + 240;
+const MAX_FANOUT = 5 * FRAME_COST;
 type Entry = VoiceMember & { roomId: string; channel: VoiceChannel; expiresAt: number };
 @Injectable()
 export class VoiceService {
@@ -79,20 +83,21 @@ export class VoiceService {
 
   // Reserve in blocks, never persist frames or query Postgres for every packet.
   private period = "";
+  private retryAt = 0;
   private credit = 0;
   private reserving?: Promise<void>;
   private exhausted = false;
   private month() {
     return new Date().toISOString().slice(0, 7);
   }
-  async checkBudget(store: SecurityStore) {
+  async checkBudget(store: SecurityStore, prefetch = false) {
     const period = this.month();
     if (period !== this.period) {
       this.period = period;
       this.credit = 0;
       this.exhausted = false;
     }
-    if (this.credit >= 5120) return;
+    if (!prefetch && this.credit >= MAX_FANOUT) return;
     if (!this.reserving && !this.exhausted) {
       this.reserving = store
         .transact(async (tx) => {
@@ -112,8 +117,7 @@ export class VoiceService {
         });
     }
     await this.reserving;
-    if (this.exhausted || this.credit < 5120)
-      throw Error("A franquia mensal de voz do Zuno acabou.");
+    if (this.credit < MAX_FANOUT) throw Error("A franquia mensal de voz do Zuno acabou.");
   }
   forward(server: Server, socket: Socket, data: unknown, store: SecurityStore) {
     if (process.env.TURN_PROVIDER !== "socket" || !socket.connected) return;
@@ -128,17 +132,17 @@ export class VoiceService {
       typeof data !== "object" ||
       !("session" in data) ||
       data.session !== sender.session ||
-      !("pcm" in data) ||
-      !Buffer.isBuffer(data.pcm) ||
-      data.pcm.length !== 640
+      !("opus" in data) ||
+      !Buffer.isBuffer(data.opus) ||
+      data.opus.length !== OPUS_BYTES
     )
       return;
     if (!socket.data.audioUntil || now >= socket.data.audioUntil) {
       socket.data.audioUntil = now + 1000;
       socket.data.audioCount = 0;
     }
-    if (++socket.data.audioCount > 30) return;
-    if (this.period !== this.month() || this.credit < 5120) {
+    if (++socket.data.audioCount > 21) return;
+    if (this.period !== this.month() || this.credit < MAX_FANOUT) {
       if (!this.reserving)
         void this.checkBudget(store).catch(() => {
           for (const id of [...this.members.keys()]) {
@@ -163,17 +167,21 @@ export class VoiceService {
         target.expiresAt <= now
       )
         continue;
-      // Charge 1024 bytes per 640-byte frame, including a margin for framing.
-      this.credit -= 1024;
       const dest = server.sockets.sockets.get(target.id);
-      if (dest?.conn.transport.writable)
-        dest.emit("voice.frame", {
-          from: sender.id,
-          session: sender.session,
-          targetSession: target.session,
-          pcm: data.pcm,
-        });
+      if (!dest?.conn.transport.writable) continue;
+      this.credit -= FRAME_COST;
+      const frame = Buffer.concat([
+        Buffer.from(sender.session.replaceAll("-", ""), "hex"),
+        Buffer.from(target.session.replaceAll("-", ""), "hex"),
+        data.opus,
+      ]);
+      dest.emit("voice.frame", frame);
     }
+    // Refill while there is still credit to avoid a pause on every database round trip.
+    if (this.credit < 65536 && !this.reserving && !this.exhausted && now >= this.retryAt)
+      void this.checkBudget(store, true).catch(() => {
+        this.retryAt = Date.now() + 1000;
+      });
   }
 
   private roster(roomId: string, channel: VoiceChannel) {

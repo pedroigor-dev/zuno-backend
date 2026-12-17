@@ -115,7 +115,9 @@ test("guest shares central chat, voice and drawing without member privileges", a
     await send(v, "voice.leave", null);
     process.env.TURN_PROVIDER = "socket";
     assert.equal((await send(a, "voice.join", consent)).ok, false);
-    const socketJoin = { channel: "lounge", socketConsent: true };
+    const oldClient = { channel: "lounge", socketConsent: true };
+    assert.equal((await send(v, "voice.join", oldClient)).ok, false);
+    const socketJoin = { ...oldClient, codec: "opus1" };
     const host = await send(a, "voice.join", socketJoin),
       guest = await send(v, "voice.join", socketJoin);
     assert.equal(host.ok, true);
@@ -124,9 +126,9 @@ test("guest shares central chat, voice and drawing without member privileges", a
     assert.equal((await send(a, "voice.signal", {})).ok, false);
     const received = [];
     v.on("voice.frame", (data) => received.push(data));
-    const frame = { session: host.self.session, pcm: Buffer.alloc(640, 128) };
+    const frame = { session: host.self.session, opus: Buffer.alloc(240, 128) };
     a.emit("voice.frame", { ...frame, session: "stale" });
-    a.emit("voice.frame", { ...frame, pcm: Buffer.alloc(641) });
+    a.emit("voice.frame", { ...frame, opus: Buffer.alloc(241) });
     await send(a, "voice.state", { muted: true, deafened: false });
     a.emit("voice.frame", frame);
     await send(a, "voice.state", { muted: false, deafened: false });
@@ -140,8 +142,15 @@ test("guest shares central chat, voice and drawing without member privileges", a
     a.emit("voice.frame", frame);
     await delivered;
     assert.equal(received.length, 1);
-    assert.equal(received[0].targetSession, guest.self.session);
-    assert.deepEqual(received[0].pcm, frame.pcm);
+    assert.equal(
+      received[0].subarray(0, 16).toString("hex"),
+      host.self.session.replaceAll("-", ""),
+    );
+    assert.equal(
+      received[0].subarray(16, 32).toString("hex"),
+      guest.self.session.replaceAll("-", ""),
+    );
+    assert.deepEqual(received[0].subarray(32), frame.opus);
     const drawing = {
       elements: [
         {
