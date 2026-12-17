@@ -69,24 +69,32 @@ export class AccountController implements OnApplicationBootstrap, OnModuleDestro
     @Inject(AvatarStorage) private avatars: AvatarStorage,
     @Inject(CommunityMediaStorage) private media: CommunityMediaStorage,
   ) {}
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private closed = false;
   onApplicationBootstrap() {
-    this.timer = setInterval(
-      () => void this.cleanup().catch(() => console.warn("Media cleanup delayed")),
-      60000,
-    );
+    this.schedule(0);
+  }
+  private schedule(delay = 60000) {
+    if (this.timer || this.closed) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.cleanup().catch(() => this.schedule());
+    }, delay);
     this.timer.unref();
   }
   onModuleDestroy() {
-    clearInterval(this.timer);
+    this.closed = true;
+    clearTimeout(this.timer);
   }
   private async cleanup() {
     const jobs = await this.db.transact((q) => q("SELECT kind,path FROM media_cleanup LIMIT 100"));
+    if (jobs.length === 100) this.schedule();
     for (const job of jobs) {
       try {
         await (job.kind === "avatar" ? this.avatars : this.media).remove(job.path);
         await this.db.transact((q) => q("DELETE FROM media_cleanup WHERE path=$1", [job.path]));
       } catch {
+        this.schedule();
         console.warn("Media removal pending retry");
       }
     }
@@ -244,7 +252,7 @@ export class AccountController implements OnApplicationBootstrap, OnModuleDestro
     for (const g of result.memberships)
       void this.communities.notify(g.community_id).catch(() => {});
     this.communities.events.emit("central");
-    await this.cleanup().catch(() => console.warn("Media cleanup delayed"));
+    await this.cleanup().catch(() => this.schedule());
     return { ok: true };
   }
 }

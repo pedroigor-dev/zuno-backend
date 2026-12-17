@@ -10,13 +10,14 @@ export function validateDeployment() {
   if (mode !== "public") return;
   if (process.env.ENABLE_DEV_AUTH === "true")
     throw new Error("Development authentication is forbidden in public mode.");
+  const github = !!(process.env.GITHUB_CLIENT_ID || process.env.GITHUB_CLIENT_SECRET);
+  if (!github && !google && process.env.ZUNO_GUEST_ONLY !== "true")
+    throw new Error("Missing OAuth provider.");
   for (const name of [
     ...(google ? ["GOOGLE_CALLBACK_URL"] : []),
     "DATABASE_URL",
-    "GITHUB_CLIENT_ID",
-    "GITHUB_CLIENT_SECRET",
+    ...(github ? ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_CALLBACK_URL"] : []),
     "PUBLIC_WEB_URL",
-    "GITHUB_CALLBACK_URL",
     "WEB_ORIGINS",
   ]) {
     if (!process.env[name]) throw new Error(`Missing ${name}.`);
@@ -24,7 +25,7 @@ export function validateDeployment() {
   for (const value of [
     ...(google ? [process.env.GOOGLE_CALLBACK_URL!] : []),
     process.env.PUBLIC_WEB_URL!,
-    process.env.GITHUB_CALLBACK_URL!,
+    ...(github ? [process.env.GITHUB_CALLBACK_URL!] : []),
     ...process.env.WEB_ORIGINS!.split(","),
   ]) {
     const url = new URL(value);
@@ -34,13 +35,14 @@ export function validateDeployment() {
   const origin = new URL(process.env.PUBLIC_WEB_URL!);
   if (origin.origin !== process.env.PUBLIC_WEB_URL || process.env.WEB_ORIGINS !== origin.origin)
     throw new Error("Set WEB_ORIGINS to the exact frontend origin.");
-  for (const provider of google ? ["github", "google"] : ["github"]) {
+  for (const provider of [...(github ? ["github"] : []), ...(google ? ["google"] : [])]) {
     const callback = new URL(process.env[provider.toUpperCase() + "_CALLBACK_URL"]!);
     if (
       callback.pathname !== "/auth/" + provider + "/callback" ||
       callback.search ||
       callback.hash ||
-      callback.origin !== new URL(process.env.GITHUB_CALLBACK_URL!).origin
+      callback.origin !==
+        new URL(process.env.GITHUB_CALLBACK_URL || process.env.GOOGLE_CALLBACK_URL!).origin
     )
       throw new Error("Invalid OAuth callback URL.");
   }

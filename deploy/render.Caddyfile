@@ -1,0 +1,13 @@
+{
+  auto_https off
+  admin off
+}
+:{$PORT:10000} {
+  @api path /auth/* /rooms /rooms/* /socket.io/* /health /profile/* /media/avatars/* /communities /communities/*
+  handle @api {
+    reverse_proxy 127.0.0.1:3002
+  }
+  handle {
+    reverse_proxy 127.0.0.1:3001
+  }
+}

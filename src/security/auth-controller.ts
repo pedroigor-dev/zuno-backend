@@ -31,6 +31,11 @@ export class AuthController {
       google: enabled("google"),
       github: enabled("github"),
       development: devEnabled(),
+      execution: !publicMode() || process.env.EXECUTION_ENABLED === "true",
+      voice:
+        process.env.VOICE_ENABLED !== "false" &&
+        (process.env.TURN_PROVIDER !== "metered" ||
+          Date.parse(process.env.METERED_CREDENTIAL_EXPIRES_AT || "") > Date.now() + 60000),
     };
     try {
       const user = await this.auth.identity(req, true);
