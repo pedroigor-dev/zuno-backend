@@ -152,6 +152,17 @@ export class RoomGateway
     return this.voiceAction(socket, async (userId) => {
       await this.accounts.limit("voice-joins:" + userId, 20, 60000);
       if (socket.data.voiceAttempt !== attempt) throw new Error("Entrada na voz cancelada.");
+      if (process.env.TURN_PROVIDER === "direct") {
+        if (
+          !channel ||
+          typeof channel !== "object" ||
+          !("directConsent" in channel) ||
+          channel.directConsent !== true ||
+          !("channel" in channel)
+        )
+          throw new Error("Confirme a conexão direta antes de entrar.");
+        channel = channel.channel;
+      }
       const config = await this.voice.prepareConfig(userId);
       await this.communityAccess.check(socket.data.roomId, userId);
       if (!socket.connected || socket.data.voiceAttempt !== attempt)

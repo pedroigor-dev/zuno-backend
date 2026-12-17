@@ -103,8 +103,13 @@ test("guest shares central chat, voice and drawing without member privileges", a
     const a = await connect(account),
       v = await connect(g);
     assert.equal((await send(v, "room.rename", "Ana")).ok, false);
-    assert.equal((await send(a, "voice.join", "lounge")).ok, true);
-    const joined = await send(v, "voice.join", "lounge");
+    process.env.TURN_PROVIDER = "direct";
+    assert.equal((await send(a, "voice.join", "lounge")).ok, false);
+    const consent = { channel: "lounge", directConsent: true };
+    assert.equal((await send(a, "voice.join", consent)).ok, true);
+    const joined = await send(v, "voice.join", consent);
+    assert.equal(joined.config.iceTransportPolicy, "all");
+    assert.ok(joined.config.iceServers.every((s) => s.urls.every((u) => u.startsWith("stun:"))));
     assert.deepEqual(joined.roster.members.map((m) => m.name).sort(), ["Ana", "Visitante"]);
     const drawing = {
       elements: [

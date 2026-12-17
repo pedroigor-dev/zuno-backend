@@ -1,6 +1,6 @@
 FROM node:24-alpine AS web
 WORKDIR /web
-ARG WEB_SHA=b2c13a132c9f76680dcea6ef092485d322770592
+ARG WEB_SHA=4f5af3c750238014f4f28cad1aa4cf68dfcf7464
 ENV NEXT_PUBLIC_STUDIO_API_URL=same-origin NEXT_TELEMETRY_DISABLED=1
 RUN wget -O /tmp/web.tar.gz https://codeload.github.com/pedroigor-dev/zuno/tar.gz/${WEB_SHA} && tar -xzf /tmp/web.tar.gz --strip-components=1 && npm ci
 RUN npm run build

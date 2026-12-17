@@ -29,6 +29,14 @@ export class VoiceService {
   config(userId: string): VoiceConfig {
     if (process.env.VOICE_ENABLED === "false")
       throw new Error("As salas de voz estão desativadas.");
+    if (process.env.TURN_PROVIDER === "direct") {
+      if (process.env.VOICE_RELAY_ONLY === "true") throw new Error("Modo de voz incompatível.");
+      return {
+        iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+        iceTransportPolicy: "all",
+        expiresAt: Date.now() + 3600000,
+      };
+    }
     if ((process.env.TURN_PROVIDER || "coturn") !== "coturn")
       throw new Error("Provedor TURN requer preparação assíncrona.");
     const urls = (process.env.TURN_URLS || "")
