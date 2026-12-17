@@ -86,9 +86,10 @@ test("guest shares central chat, voice and drawing without member privileges", a
     const other = await svc.studio(user, id);
     await call("/rooms/" + other.room.id, g, undefined, 403);
     async function connect(cookie) {
+      const { ticket } = await call("/auth/socket-ticket", cookie, {});
       const s = require("socket.io-client").io(base, {
-        auth: { roomId: room.room.id, token: room.token, name: "Ana" },
-        extraHeaders: { Cookie: cookie, Origin: "http://localhost:3001" },
+        auth: { ticket, roomId: room.room.id, token: room.token, name: "Ana" },
+        extraHeaders: { Origin: "http://localhost:3001" },
         transports: ["websocket"],
         reconnection: false,
       });

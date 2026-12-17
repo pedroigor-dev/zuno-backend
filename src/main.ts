@@ -16,7 +16,7 @@ import { json, raw, type Request, type Response, type NextFunction } from "expre
 import { AvatarController } from "./media/avatar-controller";
 import { ProfileService } from "./media/profile-service";
 import { AvatarStorage, CommunityMediaStorage } from "./media/avatar-storage";
-import { checkOrigin } from "./security/auth-service";
+import { checkOrigin, webOrigin } from "./security/auth-service";
 import { RoomStore } from "./rooms/room-store";
 import { RoomService } from "./rooms/room-service";
 import { RoomController } from "./rooms/room-controller";
@@ -68,6 +68,29 @@ export async function createApp() {
     res.setHeader("Cache-Control", "private, no-store");
     if (process.env.ZUNO_DEPLOYMENT === "public")
       res.setHeader("Strict-Transport-Security", "max-age=31536000");
+    if (process.env.ZUNO_SPLIT === "true" && req.method === "GET") {
+      // Keep registered provider URLs. Only the frontend origin receives the OAuth
+      // cookie and completes PKCE; never derive this redirect from request headers.
+      const callback = /^\/auth\/(github|google)\/callback$/.exec(req.path);
+      if (callback) {
+        const target = new URL("/auth/" + callback[1] + "/finish", webOrigin());
+        for (const field of ["code", "state"]) {
+          const value = req.query[field];
+          if (typeof value !== "string" || value.length > 512)
+            return res.redirect(webOrigin() + "/login");
+          target.searchParams.set(field, value);
+        }
+        return res.redirect(target.href);
+      }
+      if (/^\/auth\/(github|google)\/finish$/.test(req.path))
+        req.url = req.url.replace("/finish", "/callback");
+      if (
+        /^\/(?:login|visitante|privacidade|sobre|seguranca|termos|studio(?:\/[^/]+)?)?$/.test(
+          req.path,
+        )
+      )
+        return res.redirect(webOrigin() + req.originalUrl);
+    }
     next();
   });
   app.enableCors({

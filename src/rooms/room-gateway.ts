@@ -70,6 +70,7 @@ export class RoomGateway
     });
     server.use(async (socket, next) => {
       try {
+        this.accounts.bindSocket(socket.request as Request, socket.handshake.auth?.ticket);
         const { roomId, token, name } = socket.handshake.auth;
         if (
           typeof roomId !== "string" ||

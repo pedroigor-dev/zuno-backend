@@ -2,7 +2,7 @@ import { Inject, type OnModuleDestroy } from "@nestjs/common";
 import { WebSocketGateway, WebSocketServer, type OnGatewayInit } from "@nestjs/websockets";
 import type { Namespace } from "socket.io";
 import type { Request } from "express";
-import { AuthService, checkOrigin } from "../security/auth-service";
+import { AuthService } from "../security/auth-service";
 import { CommunityService } from "./community-service";
 @WebSocketGateway({ namespace: "/communities" })
 export class CommunityGateway implements OnGatewayInit, OnModuleDestroy {
@@ -26,7 +26,7 @@ export class CommunityGateway implements OnGatewayInit, OnModuleDestroy {
   afterInit(server: Namespace) {
     server.use(async (socket, next) => {
       try {
-        checkOrigin(socket.request as Request);
+        this.auth.bindSocket(socket.request as Request, socket.handshake.auth?.ticket);
         const user = await this.auth.identity(socket.request as Request, true);
         await this.auth.limit(`community-connect:${user.id}`, 60, 60000);
         socket.data.userId = user.id;

@@ -28,12 +28,37 @@ export function checkOrigin(req: Request) {
 @Injectable()
 export class AuthService {
   constructor(@Inject(SecurityStore) readonly store: SecurityStore) {}
+  // This Render service runs a single instance. Tickets expire in memory, including on restart.
+  private tickets = new Map<string, { key: string; expires: number }>();
+  private sockets = new WeakMap<Request, string>();
+  async issueTicket(req: Request) {
+    checkOrigin(req);
+    const user = await this.identity(req, true);
+    await this.limit("socket-ticket:" + user.id, 120, 60000);
+    const ticket = randomBytes(32).toString("hex");
+    this.tickets.set(ticket, {
+      key: digest(cookie(req, cookieName())),
+      expires: Date.now() + 30000,
+    });
+    setTimeout(() => this.tickets.delete(ticket), 30000).unref();
+    return { ticket };
+  }
+  bindSocket(req: Request, ticket: unknown) {
+    checkOrigin(req);
+    if (ticket === undefined && process.env.ZUNO_SPLIT !== "true") return;
+    const entry = typeof ticket === "string" ? this.tickets.get(ticket) : undefined;
+    if (!entry || entry.expires <= Date.now() || this.sockets.has(req))
+      throw new HttpException("Conexão expirada.", 401);
+    this.tickets.delete(ticket as string);
+    this.sockets.set(req, entry.key);
+  }
   async identity(req: Request, allowGuest = false): Promise<Identity> {
     const token = cookie(req, cookieName());
-    if (!/^[a-f0-9]{64}$/.test(token))
+    const bound = this.sockets.get(req);
+    if (!bound && !/^[a-f0-9]{64}$/.test(token))
       throw new HttpException("Entre na sua conta para continuar.", 401);
     const user = await this.store.transact(async (tx) => {
-      const identity = await tx.get<Identity>("session:" + digest(token));
+      const identity = await tx.get<Identity>("session:" + (bound ?? digest(token)));
       if (!identity) return undefined;
       const name = await tx.get<string>(`profile-name:${identity.id}`);
       return name ? { ...identity, name } : identity;
@@ -95,7 +120,7 @@ export class AuthService {
   }
   readonly revoked = new EventEmitter();
   watch(req: Request, disconnect: () => void) {
-    const key = digest(cookie(req, cookieName()));
+    const key = this.sockets.get(req) ?? digest(cookie(req, cookieName()));
     this.revoked.once(key, disconnect);
     return () => this.revoked.off(key, disconnect);
   }

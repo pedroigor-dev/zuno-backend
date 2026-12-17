@@ -57,6 +57,9 @@ export class AuthController {
       throw error;
     }
   }
+  @Post("socket-ticket") ticket(@Req() req: Request) {
+    return this.auth.issueTicket(req);
+  }
   @Post("guest")
   async guest(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     checkOrigin(req);
