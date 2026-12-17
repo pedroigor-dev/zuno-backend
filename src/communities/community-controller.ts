@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Inject,
+  HttpException,
   Param,
   Patch,
   Post,
@@ -13,7 +14,7 @@ import {
   Res,
 } from "@nestjs/common";
 import type { Response, Request } from "express";
-import { AuthService, checkOrigin } from "../security/auth-service";
+import { AuthService, checkOrigin, cookie, cookieName, digest } from "../security/auth-service";
 import { CommunityService } from "./community-service";
 
 @Controller("communities")
@@ -23,10 +24,21 @@ export class CommunityController {
     @Inject(CommunityService) private service: CommunityService,
     @Inject(CommunityManagement) private management: CommunityManagement,
   ) {}
-  private async user(req: Request, write = false, category = "write", max = 60, window = 60000) {
-    const user = await this.auth.identity(req);
+  private async user(
+    req: Request,
+    write = false,
+    category = "write",
+    max = 60,
+    window = 60000,
+    social = false,
+  ) {
+    const user = await this.auth.identity(req, social);
     if (write) {
       checkOrigin(req);
+      if (user.id.startsWith("guest:")) {
+        await this.auth.limit("guest-chat:" + user.id, 15, 60000);
+        await this.auth.limit("guest-ip:" + req.ip, 90, 60000);
+      }
       await this.auth.limit(`communities:${category}:${user.id}`, max, window);
     }
     return user;
@@ -156,8 +168,21 @@ export class CommunityController {
   ) {
     return this.changed(id, this.management.removeMedia(await this.user(req, true), id, asset));
   }
-  @Get() async list(@Req() req: Request) {
-    return this.service.list(await this.user(req));
+  @Get() async list(@Req() req: Request, @Query("central") include?: string) {
+    const user = await this.auth.identity(req, true);
+    const guest = user.id.startsWith("guest:");
+    const groups = guest ? [] : await this.service.list(user);
+    return guest || include === "1" ? [...groups, await this.service.centralGroup(user)] : groups;
+  }
+  @Post("claim") async claim(@Req() req: Request) {
+    const user = await this.user(req, true);
+    const key = "claim:" + digest(cookie(req, cookieName()));
+    const old = await this.auth.store.transact((tx) => tx.get<string>(key));
+    if (!old?.startsWith("guest:"))
+      throw new HttpException("Sessão de visitante indisponível.", 403);
+    await this.service.claim(old, user);
+    await this.auth.store.transact((tx) => tx.remove(key));
+    return { ok: true };
   }
   @Post() async create(@Req() req: Request, @Body() input: unknown) {
     return this.service.create(await this.user(req, true, "create", 10, 86400000), input);
@@ -179,21 +204,21 @@ export class CommunityController {
     return this.service.createChannel(await this.user(req, true), id, input);
   }
   @Get(":id/studio") async studio(@Req() req: Request, @Param("id") id: string) {
-    return this.service.studio(await this.user(req), id);
+    return this.service.studio(await this.auth.identity(req, true), id);
   }
   @Get("channels/:id/messages") async history(
     @Req() req: Request,
     @Param("id") id: string,
     @Query("before") before?: string,
   ) {
-    return this.service.history(await this.user(req), id, before);
+    return this.service.history(await this.auth.identity(req, true), id, before);
   }
   @Post("channels/:id/messages") async send(
     @Req() req: Request,
     @Param("id") id: string,
     @Body() input: unknown,
   ) {
-    return this.service.send(await this.user(req, true), id, input);
+    return this.service.send(await this.user(req, true, "write", 60, 60000, true), id, input);
   }
   @Patch("channels/:id/messages/:message") async edit(
     @Req() req: Request,
@@ -201,14 +226,26 @@ export class CommunityController {
     @Param("message") message: string,
     @Body() input: unknown,
   ) {
-    return this.service.modify(await this.user(req, true), id, message, "edit", input);
+    return this.service.modify(
+      await this.user(req, true, "write", 60, 60000, true),
+      id,
+      message,
+      "edit",
+      input,
+    );
   }
   @Delete("channels/:id/messages/:message") async remove(
     @Req() req: Request,
     @Param("id") id: string,
     @Param("message") message: string,
   ) {
-    return this.service.modify(await this.user(req, true), id, message, "delete", null);
+    return this.service.modify(
+      await this.user(req, true, "write", 60, 60000, true),
+      id,
+      message,
+      "delete",
+      null,
+    );
   }
   @Post("channels/:id/messages/:message/reactions") async react(
     @Req() req: Request,
@@ -216,6 +253,12 @@ export class CommunityController {
     @Param("message") message: string,
     @Body() input: unknown,
   ) {
-    return this.service.modify(await this.user(req, true), id, message, "reaction", input);
+    return this.service.modify(
+      await this.user(req, true, "write", 60, 60000, true),
+      id,
+      message,
+      "reaction",
+      input,
+    );
   }
 }

@@ -33,13 +33,35 @@ export class AuthController {
       development: devEnabled(),
     };
     try {
-      const user = await this.auth.identity(req);
-      return { user, options, quota: await this.auth.usage(user) };
+      const user = await this.auth.identity(req, true);
+      if (user.id.startsWith("guest:")) return { user, options };
+      const canClaim = !!(await this.auth.store.transact((tx) =>
+        tx.get("claim:" + digest(cookie(req, cookieName()))),
+      ));
+      return {
+        user,
+        options,
+        ...(canClaim ? { canClaim } : {}),
+        quota: await this.auth.usage(user),
+      };
     } catch (error) {
       if (error instanceof HttpException && error.getStatus() === 401)
         return { user: null, options };
       throw error;
     }
+  }
+  @Post("guest")
+  async guest(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    checkOrigin(req);
+    const current = await this.auth.identity(req, true).catch((e) => {
+      if (e instanceof HttpException && e.getStatus() === 401) return null;
+      throw e;
+    });
+    if (current) return { user: current };
+    await this.auth.limit("guest-create:" + digest(req.ip || "local"), 12, 3600000);
+    const user = { id: "guest:" + randomBytes(16).toString("hex"), name: "Visitante" };
+    await this.auth.issue(req, res, user);
+    return { user };
   }
   @Post("development") async development(
     @Req() req: Request,

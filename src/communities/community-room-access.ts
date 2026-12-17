@@ -9,6 +9,11 @@ export class CommunityRoomAccess {
   constructor(@Inject(CommunityStore) private store: CommunityStore) {}
   async check(roomId: string, userId: string) {
     await this.store.transact(async (q) => {
+      if (userId.startsWith("guest:")) {
+        if (!(await q("SELECT id FROM central_studio WHERE room_id=$1", [roomId])).length)
+          throw new HttpException("Entre em uma conta para acessar esta sala.", 403);
+        return;
+      }
       const c = (await q("SELECT id FROM communities WHERE room_id=$1", [roomId]))[0];
       if (
         c &&

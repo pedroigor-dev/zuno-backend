@@ -40,7 +40,7 @@ export class RoomController {
     @Req() req: Request,
     @Headers("authorization") auth?: string,
   ) {
-    const user = await this.accounts.identity(req);
+    const user = await this.accounts.identity(req, true);
     await this.communityAccess.check(id, user.id);
     return this.rooms.read(id, auth?.replace(/^Bearer /, ""));
   }

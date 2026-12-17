@@ -1,3 +1,4 @@
+import { central, publicChannels, checkGuestText } from "./public-chat";
 import { CommunityManagement, assetView } from "./community-management";
 import { access, channelAccess, setChannelAccess } from "./community-permissions";
 import { HttpException, Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
@@ -79,6 +80,13 @@ export class CommunityService implements OnModuleDestroy {
     return row;
   }
   private async channel(q: Query, id: string, user: Identity) {
+    if (central.some((c) => c.id === id))
+      return { community_id: "central", since: "", publicView: true };
+    if (user.id.startsWith("guest:") || id.startsWith("open-")) {
+      const row = (await publicChannels(q, user.id)).find((c) => "open-" + c.id === id);
+      if (!row) throw new HttpException("Canal indisponível.", 404);
+      return { ...row, publicView: true };
+    }
     return channelAccess(q, id, user);
   }
   private async visibleChannels(q: Query, id: string, user: Identity) {
@@ -97,8 +105,17 @@ export class CommunityService implements OnModuleDestroy {
     return visible;
   }
   async notify(id: string, channelId?: string) {
+    if (id === "central") {
+      this.events.emit("central");
+      return;
+    }
     const users = await this.store.transact(async (q) => {
       const members = await q("SELECT user_id FROM community_members WHERE community_id=$1", [id]);
+      if (
+        channelId &&
+        (await q("SELECT since FROM public_channels WHERE channel_id=$1", [channelId])).length
+      )
+        this.events.emit("central");
       if (!channelId) return members;
       const visible = [];
       for (const m of members) {
@@ -116,6 +133,57 @@ export class CommunityService implements OnModuleDestroy {
       users.map((u) => u.user_id),
       { communityId: id, channelId },
     );
+  }
+  async claim(old: string, user: Identity) {
+    await this.store.transact(async (q) => {
+      await q("UPDATE community_messages SET user_id=$1 WHERE user_id=$2", [user.id, old]);
+      await q(
+        "INSERT INTO community_reactions SELECT message_id,$1,emoji FROM community_reactions WHERE user_id=$2 ON CONFLICT DO NOTHING",
+        [user.id, old],
+      );
+      await q("DELETE FROM community_reactions WHERE user_id=$1", [old]);
+      await q("DELETE FROM public_names WHERE user_id=$1", [old]);
+      await q(
+        "INSERT INTO public_names VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name",
+        [user.id, user.name],
+      );
+    });
+    this.events.emit("central");
+  }
+  readonly online = new Map<string, Identity>();
+  async centralGroup(user: Identity) {
+    const extra = await this.store.transact((q) => publicChannels(q, user.id));
+    const participants = [
+      ...new Map([...this.online.values(), user].map((u) => [u.id, u])).values(),
+    ]
+      .slice(0, 100)
+      .map((u) => ({ id: u.id === user.id ? user.id : digest(u.id), name: u.name, avatar: null }));
+    return {
+      id: "central",
+      name: "Zuno Central",
+      initials: "ZC",
+      category: "Pública",
+      description: "Converse, desenhe e programe com a comunidade.",
+      color: "ocean",
+      shared: true,
+      members: "",
+      permissions: [],
+      participants,
+      channels: [
+        ...central.map((c) => ({
+          id: c.id,
+          name: c.name,
+          description: "Canal público da Zuno Central",
+          guests: true,
+        })),
+        ...extra.map((c) => ({
+          id: "open-" + c.id,
+          name: c.community + " · " + c.name,
+          description: "Conversa pública · voz e Studio da Zuno Central",
+          guests: true,
+        })),
+      ],
+    };
   }
   async list(user: Identity) {
     const groups = await this.store.transact(async (q) => {
@@ -260,7 +328,9 @@ export class CommunityService implements OnModuleDestroy {
   }
   async history(user: Identity, channelId: string, before?: string) {
     const rows = await this.store.transact(async (q) => {
-      await this.channel(q, channelId, user);
+      const channel = await this.channel(q, channelId, user);
+      const since = channel.since || "";
+      if (channel.publicView && channel.id) channelId = channel.id;
       // Fixed-width timestamp + UUID gives stable ordering, including simultaneous sends.
       let cursor: any;
       if (before)
@@ -270,52 +340,79 @@ export class CommunityService implements OnModuleDestroy {
             channelId,
           ])
         )[0];
-      if (before && !cursor) throw new HttpException("Cursor inválido.", 400);
+      if (before && (!cursor || cursor.created_at <= since))
+        throw new HttpException("Cursor inválido.", 400);
       const rows = cursor
         ? await q(
-            "SELECT * FROM community_messages WHERE channel_id=$1 AND (created_at < $2 OR (created_at=$3 AND id < $4)) ORDER BY created_at DESC,id DESC LIMIT 51",
-            [channelId, cursor.created_at, cursor.created_at, cursor.id],
+            "SELECT * FROM community_messages WHERE channel_id=$1 AND (created_at < $2 OR (created_at=$3 AND id < $4)) AND created_at>$5 ORDER BY created_at DESC,id DESC LIMIT 51",
+            [channelId, cursor.created_at, cursor.created_at, cursor.id, since],
           )
         : await q(
-            "SELECT * FROM community_messages WHERE channel_id=$1 ORDER BY created_at DESC,id DESC LIMIT 51",
-            [channelId],
+            "SELECT * FROM community_messages WHERE channel_id=$1 AND created_at>$2 ORDER BY created_at DESC,id DESC LIMIT 51",
+            [channelId, since],
           );
       const names = await q(
         "SELECT user_id,name FROM community_members WHERE community_id=(SELECT community_id FROM community_channels WHERE id=$1)",
         [channelId],
       );
+      const page = rows.slice(0, 50);
+      const ids = page.map((m) => m.id);
+      const placeholders = ids.map((_, index) => "$" + (index + 1)).join(",");
+      const reactions = ids.length
+        ? await q(
+            "SELECT message_id,user_id,emoji FROM community_reactions WHERE message_id IN (" +
+              placeholders +
+              ")",
+            ids,
+          )
+        : [];
+      const assets =
+        ids.length && !channel.publicView
+          ? await q(
+              "SELECT m.message_id,a.id,a.name,a.kind,a.animated FROM community_assets a JOIN community_message_assets m ON m.asset_id=a.id WHERE m.message_id IN (" +
+                placeholders +
+                ")",
+              ids,
+            )
+          : [];
+      const authors = ids.length
+        ? await q(
+            "SELECT user_id,name FROM public_names WHERE user_id IN (" + placeholders + ")",
+            page.map((m) => m.user_id),
+          )
+        : [];
       return {
+        publicView: !!channel.publicView,
         more: rows.length > 50,
-        rows: await Promise.all(
-          rows.slice(0, 50).map(async (m) => ({
-            ...m,
-            attachment: (
-              await q(
-                "SELECT a.id,a.name,a.kind,a.animated FROM community_assets a JOIN community_message_assets m ON m.asset_id=a.id WHERE m.message_id=$1",
-                [m.id],
-              )
-            )[0],
-            author:
-              names.find((n) => n.user_id === m.user_id)?.name ||
-              ((await q("SELECT name FROM public_names WHERE user_id=$1", [m.user_id]))[0]?.name ||
-                "Participante") + (m.user_id.startsWith("guest:") ? " · Visitante" : ""),
-            reactions: await q(
-              "SELECT user_id,emoji FROM community_reactions WHERE message_id=$1",
-              [m.id],
-            ),
-          })),
-        ),
+        rows: page.map((m) => ({
+          ...m,
+          reply:
+            since &&
+            !rows.some(
+              (r) => r.id !== m.id && r.content.startsWith(m.reply.replace(/^[^:]{1,32}: /, "")),
+            )
+              ? ""
+              : m.reply,
+          content: m.content || (channel.publicView ? "Anexo restrito" : ""),
+          attachment: assets.find((asset) => asset.message_id === m.id),
+          author: m.user_id.startsWith("guest:")
+            ? "Visitante"
+            : names.find((n) => n.user_id === m.user_id)?.name ||
+              authors.find((n) => n.user_id === m.user_id)?.name ||
+              "Participante",
+          reactions: reactions.filter((r) => r.message_id === m.id),
+        })),
       };
     });
     const avatars = new Map<string, unknown>();
     for (const id of new Set(rows.rows.map((m) => m.user_id)))
-      avatars.set(id, await this.profiles.avatar(id));
+      if (!id.startsWith("guest:")) avatars.set(id, await this.profiles.avatar(id));
     return {
       hasMore: rows.more,
       messages: rows.rows.reverse().map((m) => ({
         id: m.id,
         author: m.author,
-        userId: m.user_id,
+        userId: rows.publicView && m.user_id !== user.id ? digest(m.user_id) : m.user_id,
         avatar: 0,
         profileAvatar: avatars.get(m.user_id),
         own: m.user_id === user.id,
@@ -339,10 +436,33 @@ export class CommunityService implements OnModuleDestroy {
   }
   async send(user: Identity, channelId: string, input: unknown) {
     const value = parse(messageSchema, input);
+    if (user.id.startsWith("guest:")) {
+      if (value.attachmentId) throw new HttpException("Entre para enviar anexos.", 403);
+      checkGuestText(value.content);
+      if (value.reply) checkGuestText(value.reply);
+    }
     if (!value.content && !value.attachmentId)
       throw new HttpException("Escreva uma mensagem ou envie uma imagem.", 400);
     const id = await this.store.transact(async (q) => {
       const channel = await this.channel(q, channelId, user);
+      if (channel.publicView) {
+        if (value.attachmentId) throw new HttpException("Este canal aceita apenas texto.", 400);
+        if (channel.id) channelId = channel.id;
+        if (
+          user.id.startsWith("guest:") &&
+          (
+            await q(
+              "SELECT id FROM community_messages WHERE user_id=$1 AND content=$2 AND created_at>$3 AND id<>$4 LIMIT 1",
+              [user.id, value.content, new Date(Date.now() - 30000).toISOString(), value.id],
+            )
+          ).length
+        )
+          throw new HttpException("Aguarde antes de repetir essa mensagem.", 429);
+        await q(
+          "INSERT INTO public_names VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name",
+          [user.id, user.name],
+        );
+      }
       const existing = (await q("SELECT * FROM community_messages WHERE id=$1", [value.id]))[0];
       if (existing) {
         if (existing.user_id !== user.id || existing.channel_id !== channelId)
@@ -382,13 +502,16 @@ export class CommunityService implements OnModuleDestroy {
   async modify(user: Identity, channelId: string, messageId: string, action: string, input: any) {
     const id = await this.store.transact(async (q) => {
       const channel = await this.channel(q, channelId, user);
+      if (channel.publicView && channel.id) channelId = channel.id;
+      if (action === "edit" && user.id.startsWith("guest:")) checkGuestText(input?.content);
       const m = (
         await q("SELECT * FROM community_messages WHERE id=$1 AND channel_id=$2", [
           messageId,
           channelId,
         ])
       )[0];
-      if (!m) throw new HttpException("Mensagem não encontrada.", 404);
+      if (!m || m.created_at <= (channel.since || ""))
+        throw new HttpException("Mensagem não encontrada.", 404);
       if (action === "reaction") {
         const emoji = parse(z.enum(["💜", "✨", "🔥", "🪐", "👏", "🌱"]), input?.emoji);
         const old = await q(
@@ -423,7 +546,36 @@ export class CommunityService implements OnModuleDestroy {
     await this.notify(id, channelId);
     return { ok: true };
   }
+  private starting?: Promise<{ room_id: string; room_token: string }>;
+  private async centralRoom() {
+    const read = () =>
+      this.store.transact(
+        async (q) =>
+          (await q("SELECT room_id,room_token FROM central_studio WHERE id='central'"))[0],
+      );
+    const found = await read();
+    if (found) return found;
+    const { room, token } = await this.rooms.create({
+      title: "Zuno Central · Studio público",
+      challengeId: "free",
+    });
+    await this.store.transact((q) =>
+      q("INSERT INTO central_studio VALUES('central',$1,$2) ON CONFLICT(id) DO NOTHING", [
+        room.id,
+        token,
+      ]),
+    );
+    return read();
+  }
   async studio(user: Identity, id: string) {
+    if (id === "central") {
+      const c = await (this.starting ??= this.centralRoom().finally(() => {
+        this.starting = undefined;
+      }));
+      return { room: await this.rooms.read(c.room_id, c.room_token), token: c.room_token };
+    }
+    if (user.id.startsWith("guest:"))
+      throw new HttpException("Entre para acessar esta comunidade.", 403);
     const c = await this.store.transact((q) => this.member(q, id, user));
     return { room: await this.rooms.read(c.room_id, c.room_token), token: c.room_token };
   }

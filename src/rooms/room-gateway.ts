@@ -1,3 +1,4 @@
+import { checkGuestText } from "../communities/public-chat";
 import { Inject, type OnModuleDestroy } from "@nestjs/common";
 import {
   ConnectedSocket,
@@ -77,7 +78,7 @@ export class RoomGateway
           name.length > 32
         )
           throw new Error();
-        const user = await this.accounts.identity(socket.request as Request);
+        const user = await this.accounts.identity(socket.request as Request, true);
         await this.communityAccess.check(roomId, user.id);
         await this.accounts.limit("connections:" + user.id, 60, 60000);
         await this.rooms.read(roomId, token);
@@ -86,7 +87,7 @@ export class RoomGateway
           token,
           userId: user.id,
           avatar: await this.profiles.avatar(user.id),
-          name: name.trim(),
+          name: user.id.startsWith("guest:") ? "Visitante" : name.trim(),
           count: 0,
           until: Date.now() + 1000,
         };
@@ -100,7 +101,7 @@ export class RoomGateway
     const expiry = setInterval(() => {
       this.voice.expire(this.server, socket);
       void this.accounts
-        .identity(socket.request as Request)
+        .identity(socket.request as Request, true)
         .then((user) => this.communityAccess.check(socket.data.roomId, user.id))
         .catch(() => socket.disconnect(true));
     }, 30000);
@@ -129,7 +130,7 @@ export class RoomGateway
     if (++socket.data.voiceCount > 120)
       return { ok: false, error: "Muitas ações de voz. Aguarde alguns segundos." };
     try {
-      const user = await this.accounts.identity(socket.request as Request);
+      const user = await this.accounts.identity(socket.request as Request, true);
       await this.communityAccess.check(socket.data.roomId, user.id);
       if (!socket.connected) throw new Error("Reconecte para continuar.");
       return await action(user.id);
@@ -182,8 +183,9 @@ export class RoomGateway
     try {
       if (typeof input !== "string" || input.trim().length < 2 || input.length > 32)
         return { ok: false, error: "Use um nome entre 2 e 32 caracteres." };
-      const user = await this.accounts.identity(socket.request as Request);
+      const user = await this.accounts.identity(socket.request as Request, true);
       await this.communityAccess.check(socket.data.roomId, user.id);
+      if (user.id.startsWith("guest:")) throw new Error();
       await this.accounts.limit("room-rename:" + user.id, 20, 60000);
       if (!socket.connected) throw new Error();
       socket.data.name = input.trim();
@@ -203,9 +205,34 @@ export class RoomGateway
     if (++socket.data.count > 40)
       return { ok: false, error: "Muitas alterações em sequência. Aguarde um instante." };
     try {
-      const user = await this.accounts.identity(socket.request as Request);
+      const user = await this.accounts.identity(socket.request as Request, true);
       await this.communityAccess.check(socket.data.roomId, user.id);
       if (!socket.connected) throw new Error("Acesso encerrado.");
+      if (user.id.startsWith("guest:")) {
+        const op = input as {
+          type?: string;
+          text?: string;
+          drawing?: { files?: Record<string, unknown> };
+        };
+        if (op.type === "chat.send") {
+          await this.accounts.limit("guest-chat:" + user.id, 15, 60000);
+          try {
+            checkGuestText(op.text);
+          } catch {
+            return { ok: false, error: "Use até 500 caracteres, sem links nem menções em massa." };
+          }
+        }
+        if (op.type === "drawing.merge" && Object.keys(op.drawing?.files || {}).length) {
+          const current = await this.rooms.read(socket.data.roomId, socket.data.token);
+          if (
+            Object.entries(op.drawing!.files!).some(
+              ([id, file]) =>
+                JSON.stringify(current.state.drawing?.files[id]) !== JSON.stringify(file),
+            )
+          )
+            return { ok: false, error: "Entre em uma conta para enviar imagens." };
+        }
+      }
       const result = await this.rooms.apply(
         socket.data.roomId,
         socket.data.token,

@@ -27,7 +27,7 @@ export function checkOrigin(req: Request) {
 @Injectable()
 export class AuthService {
   constructor(@Inject(SecurityStore) readonly store: SecurityStore) {}
-  async identity(req: Request): Promise<Identity> {
+  async identity(req: Request, allowGuest = false): Promise<Identity> {
     const token = cookie(req, cookieName());
     if (!/^[a-f0-9]{64}$/.test(token))
       throw new HttpException("Entre na sua conta para continuar.", 401);
@@ -38,14 +38,24 @@ export class AuthService {
       return name ? { ...identity, name } : identity;
     });
     if (!user) throw new HttpException("Sua sessão expirou. Entre novamente.", 401);
+    if (user.id.startsWith("guest:")) {
+      if (!allowGuest) throw new HttpException("Entre em uma conta para continuar.", 403);
+      return { id: user.id, name: "Visitante" };
+    }
     return user;
   }
   async issue(req: Request, res: Response, user: Identity) {
+    const ttl = user.id.startsWith("guest:") ? 86400000 : 7 * 86400000;
     const token = randomBytes(32).toString("hex"),
-      expires = Date.now() + 7 * 86400000;
+      expires = Date.now() + ttl;
     await this.store.transact(async (tx) => {
       const old = cookie(req, cookieName());
-      if (old) await tx.remove("session:" + digest(old));
+      if (old) {
+        const prior = await tx.get<Identity>("session:" + digest(old));
+        if (prior?.id.startsWith("guest:") && !user.id.startsWith("guest:"))
+          await tx.put("claim:" + digest(token), prior.id, Date.now() + 1800000);
+        await tx.remove("session:" + digest(old));
+      }
       await tx.put("session:" + digest(token), user, expires);
     });
     res.cookie(cookieName(), token, {
@@ -53,7 +63,7 @@ export class AuthService {
       secure: publicMode(),
       sameSite: "lax",
       path: "/",
-      maxAge: 7 * 86400000,
+      maxAge: ttl,
     });
   }
   async limit(key: string, max: number, window: number) {
